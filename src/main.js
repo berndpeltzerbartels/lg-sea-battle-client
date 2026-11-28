@@ -14715,7 +14715,7 @@ function updateServerBombVisuals(system, dt, now) {
       const impactKey = `visual-water:${visual.id}`;
       if (!system.serverImpactIds.has(impactKey)) {
         system.serverImpactIds.add(impactKey);
-        createHitChurn(torpedoSystem, new Vector3(visual.root.position.x, 0.05, visual.root.position.z), visual.heading);
+        createBombWaterSplash(torpedoSystem, new Vector3(visual.root.position.x, 0.05, visual.root.position.z), visual.heading);
       }
       finishedBombs.push(visual.id);
       return;
@@ -14872,8 +14872,16 @@ function renderServerBombImpacts(impacts) {
     );
     bombSystem.hits += 1;
     torpedoSystem.hits += 1;
-    const explosionScale = impact.reason === "ship-hit" ? 1.8 : 1;
-    createHitChurn(torpedoSystem, position, Number.isFinite(impact.heading) ? impact.heading : 0, explosionScale);
+    const waterKey = `visual-water:${impact.id}`;
+    const hadWaterSplash = bombSystem.serverImpactIds.has(waterKey);
+    bombSystem.serverImpactIds.add(waterKey);
+    const heading = Number.isFinite(impact.heading) ? impact.heading : 0;
+    // A predicted water entry must never suppress a confirmed ship hit.
+    if (impact.reason === "ship-hit") {
+      createHitChurn(torpedoSystem, position, heading, 1.8);
+    } else if (!hadWaterSplash) {
+      createBombWaterSplash(torpedoSystem, position, heading);
+    }
   });
 
   if (bombSystem.serverImpactIds.size > 120) {
@@ -15065,6 +15073,7 @@ function updateTorpedoSystem(system, dt, time, enemyMotions, landZones, playerPo
       effect.mesh.position.x = effect.origin.x + effect.velocity.x * t;
       effect.mesh.position.z = effect.origin.z + effect.velocity.z * t;
       effect.mesh.position.y = effect.origin.y + effect.velocity.y * t - effect.gravity * t * t + Math.sin(time * 9 + effect.seed) * 0.01;
+      if (effect.bombWaterSplash) effect.mesh.visibility = 1 - t * t;
       if (effect.sinkingFoam) effect.mesh.visibility = 0.7 * Math.min(1, effect.age * 3) * (1 - t * t);
       if (effect.underwaterHitFoam) effect.mesh.visibility = 0.45 * Math.min(1, effect.age * 3) * (1 - t * t);
       effect.mesh.scaling.x = effect.baseScale.x * (1 + eased * effect.grow.x);
@@ -15543,6 +15552,34 @@ function createGunfireSinkingFoam(system, position, heading, duration) {
       velocity: right.scale(side * 0.8 * torpedoBoatVisualScale)
         .add(forward.scale(along * 0.35 * torpedoBoatVisualScale)),
       gravity: 0, baseScale: patch.scaling.clone(), grow: new Vector3(1.1, 0, 0.5), seed: i
+    });
+  }
+}
+
+// Water entry is a brief splash, not a detonation. Reuse one material and the
+// existing effect animation; no extra lights, textures or materials per bomb.
+function createBombWaterSplash(system, position, heading) {
+  const id = system.nextId++;
+  for (let i = 0; i < 3; i++) {
+    const surface = i === 2;
+    const mesh = surface
+      ? createJaggedSurfacePatch(`bomb_water_foam_${id}`, system.scene, 1.4, 1.1, id, 10)
+      : createJaggedHitWall(`bomb_water_spray_${id}_${i}`, system.scene, 0.85, 2.1, id + i);
+    mesh.parent = system.root;
+    mesh.material = system.materials.bombSplash;
+    mesh.isPickable = false;
+    mesh.position.copyFrom(position);
+    mesh.position.y += surface ? 0.01 : 0.7;
+    mesh.rotation.y = heading + i * Math.PI / 2;
+    system.hitEffects.push({
+      mesh, bombWaterSplash: true, age: 0,
+      lifetime: surface ? 0.85 : 0.65,
+      origin: mesh.position.clone(),
+      velocity: new Vector3(0, surface ? 0 : 1.15, 0),
+      gravity: surface ? 0 : 1.65,
+      baseScale: mesh.scaling.clone(),
+      grow: surface ? new Vector3(1.3, 0, 1.3) : new Vector3(0.5, 0.15, 0.5),
+      seed: id + i
     });
   }
 }
@@ -16122,6 +16159,12 @@ function createMaterials(scene) {
   foam.emissiveColor = new Color3(0.26, 0.29, 0.31);
   foam.specularColor = new Color3(0.03, 0.035, 0.04);
 
+  // Shared by every bomb splash: visible from both sides without light variants.
+  const bombSplash = new StandardMaterial("bomb_splash_material", scene);
+  bombSplash.emissiveColor = new Color3(0.78, 0.86, 0.88);
+  bombSplash.disableLighting = true;
+  bombSplash.backFaceCulling = false;
+
   const torpedoWakeBody = new StandardMaterial("torpedo_wake_body_material", scene);
   torpedoWakeBody.diffuseColor = new Color3(0.11, 0.18, 0.18);
   torpedoWakeBody.emissiveColor = new Color3(0.01, 0.018, 0.018);
@@ -16261,6 +16304,7 @@ function createMaterials(scene) {
     sandCabin: sandFleetMaterials.cabin,
     sandFunnel: sandFleetMaterials.funnel,
     foam,
+    bombSplash,
     torpedoWakeBody,
     volcanicSmoke,
     volcanicSmokeWarm,
