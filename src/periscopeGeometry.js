@@ -1,5 +1,6 @@
 // Model units; keep the matching server SubmarinePeriscopeGeometry in sync.
-export const periscopeSizeScale = 1.3; // Local visual trial: both mast height and diameter.
+export const periscopeSizeScale = 1.3; // Mast height and extension stay unchanged.
+export const periscopeDiameterScale = periscopeSizeScale * 1.1;
 export const periscopeMastBase = .66 + .64 * .9 - .012;
 export const periscopeMastTop = periscopeMastBase + .986 * .9 * periscopeSizeScale;
 export const periscopeExtraLift = (periscopeMastBase + .986 * .9 - 1.86) * .2 * periscopeSizeScale;
