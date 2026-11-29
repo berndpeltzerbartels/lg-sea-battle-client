@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { NullEngine } from '@babylonjs/core/Engines/nullEngine.js';
+import { Scene } from '@babylonjs/core/scene.js';
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer.js';
+import { createDepthChargeFoam } from '../src/depthChargeFoam.js';
+
+test('marks linger, fade and remain fixed in world space, then clear on expiry or a new round', () => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  const foam = createDepthChargeFoam(scene, 3);
+  foam.sync('round');
+  foam.add({ x: 100, z: 200 }); foam.update(.5);
+  assert.equal(foam.snapshot().active, 1);
+  const colors = foam.mesh.getVerticesData(VertexBuffer.ColorKind);
+  const alpha = colors[3];
+  const first = foam.mesh.getVerticesData(VertexBuffer.PositionKind).slice(0, 84 * 3);
+  foam.update(30);
+  assert.ok(foam.mesh.getVerticesData(VertexBuffer.ColorKind)[3] < alpha);
+  const next = foam.mesh.getVerticesData(VertexBuffer.PositionKind).slice(0, 84 * 3);
+  const center = values => [0, 2].map(axis => values.filter((_, i) => i % 3 === axis).reduce((a, b) => a + b, 0) / 84);
+  for (const values of [first, next]) center(values).forEach((v, i) =>
+    assert.ok(Math.abs(v - [100, 200][i]) < 1e-5));
+  assert.ok(foam.mesh.isEnabled());
+  foam.update(30);
+  assert.equal(foam.snapshot().active, 0);
+  assert.equal(foam.mesh.isEnabled(), false);
+  foam.add({ x: 1, z: 2 }); foam.update(.5);
+  foam.sync('round'); assert.equal(foam.snapshot().active, 1);
+  foam.sync('another'); assert.equal(foam.snapshot().active, 0);
+  assert.equal(foam.mesh.isEnabled(), false);
+  foam.dispose();
+  assert.equal(scene.meshes.length, 0);
+  assert.equal(scene.textures.length, 0);
+  assert.equal(scene.materials.filter(m => m.name.startsWith('depth_charge_foam')).length, 0);
+  scene.dispose(); engine.dispose();
+});
+
+test('thousands of impacts reuse one bounded texture-free mesh, replacing the oldest mark', () => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  const foam = createDepthChargeFoam(scene, 3);
+  for (let i = 0; i < 1000; i++) foam.add({ x: i, z: 0 }, 5);
+  foam.update(.5);
+  assert.deepEqual(foam.snapshot(), { active: 48, capacity: 48, vertices: 4032 });
+  assert.equal(foam.mesh.subMeshes.length, 1);
+  assert.equal(scene.meshes.length, 1);
+  assert.equal(scene.textures.length, 0);
+  assert.equal(scene.lights.length, 0);
+  const xs = foam.mesh.getVerticesData(VertexBuffer.PositionKind).filter((_, i) => i % 3 === 0);
+  assert.ok(Math.min(...xs) > 940, 'the oldest marks were replaced');
+  let uploads = 0;
+  const original = foam.mesh.updateVerticesData.bind(foam.mesh);
+  foam.mesh.updateVerticesData = (...args) => { uploads++; return original(...args); };
+  for (let i = 0; i < 9; i++) foam.update(.01);
+  assert.equal(uploads, 0);
+  foam.update(.02); assert.equal(uploads, 2);
+  foam.update(61); uploads = 0;
+  for (let i = 0; i < 100; i++) foam.update(.1);
+  assert.equal(uploads, 0, 'an empty pool performs no buffer uploads');
+  foam.dispose(); scene.dispose(); engine.dispose();
+});

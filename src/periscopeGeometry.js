@@ -9,10 +9,13 @@ export function periscopeLiftAtDepth(depthOffset) {
   return periscopeExtraLift * smooth(1.2, 1.6, depth) * (1-smooth(1.6, 1.9, depth));
 }
 
-// Quiet at Slow; a small trace at 1/3, growing continuously towards FULL.
+// Slow now carries the former 1/3 trace (about 13% strength).
+// Above Slow, scale proportionally with actual speed up to the unchanged FULL.
 export function periscopeFoamStrength(speed, slowSpeed, fullSpeed) {
-  const absolute=Math.abs(Number.isFinite(speed) ? speed : 0);
-  if(absolute<=slowSpeed) return 0;
-  const t=Math.max(0,Math.min(1,(absolute-slowSpeed)/(fullSpeed-slowSpeed)));
-  return .08+.92*t*t*(3-2*t);
+  const absolute = Math.abs(Number.isFinite(speed) ? speed : 0);
+  if (absolute === 0) return 0;
+  const slowStrength = .13;
+  if (absolute < slowSpeed) return slowStrength * absolute / slowSpeed;
+  const t = Math.max(0, Math.min(1, (absolute - slowSpeed) / (fullSpeed - slowSpeed)));
+  return slowStrength + (1 - slowStrength) * t;
 }

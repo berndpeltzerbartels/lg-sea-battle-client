@@ -8,7 +8,7 @@ export function engineMix({ depth, power, active = true, muted = false, submarin
   return {
     strained,
     surfaceCutoff: strained ? 850 + load * 650 : 20000,
-    rate: 0.55 + 0.45 * load,
+    rate: 0.55 + 0.45 * load + 0.2 * load ** 3,
     surfaceRate: strained ? (.72 + .1 * Math.sqrt(load)) * (1 + uneven * .25) : 0.66 + 0.34 * Math.min(2, Math.max(0, surfacePower)),
     fanRate: 1,
     fanGain: active && !muted ? (submarine ? immersion * 0.65 * underwaterGainScale : interiorFanGain) : 0,

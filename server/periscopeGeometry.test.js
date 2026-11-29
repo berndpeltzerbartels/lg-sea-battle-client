@@ -24,11 +24,25 @@ test('small periscope foam stays anchored, bounded, works in reverse and dissolv
   assert.ok(state.patches.every(p=>state.now-p.born>p.life));
 });
 
-test('Slow is quiet but one third has a modest trace and FULL is brightest', () => {
-  assert.equal(periscopeFoamStrength(.9,.9,9),0);
-  const third=periscopeFoamStrength(2.93,.9,9);
-  assert.ok(third>.08 && third<.3);
-  assert.equal(periscopeFoamStrength(9,.9,9),1);
+test('Slow has the former one-third trace and higher speeds scale proportionally to FULL', () => {
+  const factor = 10.5 / 13.5;
+  const slow = .9 * factor;
+  const full = 10.5;
+  assert.equal(periscopeFoamStrength(0, slow, full), 0);
+  assert.equal(periscopeFoamStrength(NaN, slow, full), 0);
+  assert.equal(periscopeFoamStrength(slow, slow, full), .13);
+  assert.equal(periscopeFoamStrength(full, slow, full), 1);
+  assert.equal(periscopeFoamStrength(full * 2, slow, full), 1);
+  for (const speed of [slow, 2.93 * factor, 6.18 * factor, 10.4 * factor, 12 * factor, full]) {
+    const strength = periscopeFoamStrength(speed, slow, full);
+    assert.ok(Math.abs(strength - (.13 + .87 * (speed - slow) / (full - slow))) < 1e-12);
+    assert.equal(periscopeFoamStrength(-speed, slow, full), strength);
+  }
+  const state = createPeriscopeFoamState(3);
+  state.update({x:0,z:0}, 0, slow, periscopeFoamStrength(slow, slow, full), .1);
+  state.update({x:0,z:1}, 0, slow, periscopeFoamStrength(slow, slow, full), .1);
+  assert.ok(state.patches.some(p => p.head));
+  assert.ok(state.patches.slice(0, 144).some(p => Number.isFinite(p.born)));
 });
 test('FULL outer trail lasts 50 percent longer and pressure waves cover both mast positions', () => {
   const state=createPeriscopeFoamState(3);

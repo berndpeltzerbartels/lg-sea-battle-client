@@ -23,7 +23,7 @@ test('submerged fan runs at fixed pitch even at Stop and Slow, and can be muted'
     expect((await sound()).fanRate).toBe(1);
     await expect.poll(async () => (await sound()).fanGain).toBeCloseTo(.65);
     await expect.poll(async () => (await sound()).underwaterGain).toBe(0);
-    if (order === 8) await expect.poll(async () => (await sound()).rate).toBe(1);
+    if (order === 8) await expect.poll(async () => (await sound()).rate).toBe(1.2);
     if (order === 3) await expect.poll(async () => (await sound()).rate).toBeLessThan(.7);
   }
   await page.evaluate(() => window.seaBattleScenarioTest.setPlayerNavigationState({ engineOrder: 8 }));
@@ -40,7 +40,7 @@ test('submerged fan runs at fixed pitch even at Stop and Slow, and can be muted'
   expect((await sound()).surfaceRate).toBe(1);
   expect(downloads).toHaveLength(26);
   expect(downloads.some(url => url.includes('submarine-fan-loop'))).toBe(true);
-  expect(downloads.some(url => url.includes('submarine-electric-motor-loop'))).toBe(true);
+  expect(downloads.some(url => url.includes('submarine-electric-motor-soft-trial'))).toBe(true);
   await page.evaluate(() => window.seaBattleScenarioTest.setPlayerNavigationState({ engineOrder: 2 }));
   await expect.poll(async () => (await sound()).surfaceGain).toBeGreaterThan(.4);
   await expect.poll(async () => (await sound()).surfaceRate).toBe(.66);

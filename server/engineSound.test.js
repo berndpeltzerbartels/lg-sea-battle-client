@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEngineSound, engineMix } from '../src/engineSound.js';
 
-test('full power preserves the sample pitch; reduced and reverse power are lower', () => {
-  assert.equal(engineMix({ depth: 6, power: 1 }).rate, 1);
+test('full electric power raises pitch; reduced and reverse power stay lower', () => {
+  assert.equal(engineMix({ depth: 6, power: 1 }).rate, 1.2);
   const half = engineMix({ depth: 6, power: 0.5 });
   assert.ok(half.rate < 1 && half.gain > 0);
   assert.deepEqual(half, engineMix({ depth: 6, power: -0.5 }));

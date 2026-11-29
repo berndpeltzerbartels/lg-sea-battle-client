@@ -344,3 +344,10 @@ event is not restarted if the listener changes depth; filtering still follows
 listener updates. No changes to torpedo, submarine-destruction or submerged
 gun-hit sounds: those retain their existing families. The existing eight-voice
 limit and shared limiter remain, with one source and existing filter per event.
+
+
+# Soft electric motor (2026-11-29)
+
+`submarine-electric-motor-soft-trial.wav`: synthesized soft/deep variant A, mono 48 kHz PCM16, 8-second loop with 0.5-second circular crossfade. Motor/fan balance matches the quieter (-6 dB motor) preview at full speed. Contains only the motor; the unchanged fan remains on its independent channel. No flow/water layer. Existing runtime speed, depth and Stop behavior retained. The previous motor recording remains available as submarine-electric-motor-loop.wav.
+
+Accepted adjustment: motor sample reduced a further 3 dB; motor playback rate now adds 0.2 * load³, giving 1.2x pitch at Full with little change at low load. Fan and surface diesel rates unchanged.

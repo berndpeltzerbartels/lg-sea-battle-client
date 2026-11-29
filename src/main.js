@@ -48,7 +48,7 @@ import { createFlakSound } from "./flakSound.js";
 import flakSoundUrl from "./assets/audio/flak-burst-loop.wav?url";
 import flakEndingUrl from "./assets/audio/flak-ending.wav?url";
 import surfaceDieselUrl from "./assets/audio/surface-diesel-loop.wav?url";
-import submarineMotorUrl from "./assets/audio/submarine-electric-motor-loop.wav?url";
+import submarineMotorUrl from "./assets/audio/submarine-electric-motor-soft-trial.wav?url";
 import { createEngineSound } from "./engineSound.js";
 import submarineFanUrl from "./assets/audio/submarine-fan-loop.wav?url";
 import { Engine } from "@babylonjs/core/Engines/engine";
@@ -102,6 +102,7 @@ import { createDepthChargeRacks, depthChargeLanes, depthChargeExitHalfWidth } fr
 import { createDepthChargeAnimator } from "./depthChargeAnimation.js";
 import { createDepthChargeEvents } from "./depthChargeEvents.js";
 import { createDepthChargeUnderwater } from "./depthChargeUnderwater.js";
+import { createDepthChargeFoam } from "./depthChargeFoam.js";
 import { createZoomIdleTimer, submarineEchoStrength } from "./instrumentHelpers.js";
 import { submarineSeaMotionFactor } from "./submarineSeaMotion.js";
 import { roleHotkeys, gamepadHotkeys } from "./roleHotkeys.js";
@@ -153,6 +154,7 @@ const explosionEvents = createExplosionEvents((...args) => explosionSound?.shot(
 let engineSoundMuted = false;
 try { engineSoundMuted = localStorage.getItem("engineSoundMuted") === "true"; } catch {}
 let depthChargeUnderwater = null;
+let depthChargeFoam = null;
 let underwaterChargeTestView = false;
 let hotkeySignature = "";
 let hotkeysExpanded = false;
@@ -1249,6 +1251,7 @@ const engineOrders = engineOrderLabels.map((order, index) => ({
   ...order,
   speed: Number.isFinite(Number(engineSpeeds[index])) ? Number(engineSpeeds[index]) : defaultEngineSpeeds[index]
 }));
+const maxSubmarineReverseSpeed = 4;
 const maxSubmarineForwardSpeed = 13.5;
 const maxSubmarinePeriscopeForwardSpeed = 10.5;
 const maxSubmarineSubmergedForwardSpeed = 8;
@@ -1263,7 +1266,8 @@ const submarineBearingAlignMinRudder = 2;
 const submarineBearingAlignStopSpeed = 0.28;
 const submarineEngineStopIndex = engineOrders.findIndex((order) => order.speed === 0);
 const submarineEngineAheadOneThirdIndex = engineOrders.findIndex((order) => order.shortLabel === "1/3");
-const submarinePeriscopeWakeQuietSpeed = engineOrders[3]?.speed ?? .9;
+const submarinePeriscopeWakeSlowSpeed = (engineOrders[3]?.speed ?? .9)
+  * maxSubmarinePeriscopeForwardSpeed / maxSubmarineForwardSpeed;
 const submarinePeriscopeWakeFullSpeed = maxSubmarinePeriscopeForwardSpeed;
 
 // Keep propulsion as discrete ship orders, not held-key throttle.
@@ -1741,6 +1745,7 @@ scene.onBeforeRenderObservable.add(() => {
   if (zoomIdleTimer.expired(zoomActivityNow)) resetGameZooms();
   if (depthChargePreview?.active) depthChargePreview.update(dt);
   depthChargeUnderwater?.update(dt);
+  depthChargeFoam?.update(dt);
   for (const animator of activeDepthChargeAnimators) {
     animator.update(dt);
     if (!animator.active) activeDepthChargeAnimators.delete(animator);
@@ -2757,7 +2762,7 @@ function getPlayerEngineTargetSpeed() {
   if (engineTargetSpeed > 0) {
     return Math.min(engineTargetSpeed, maxSubmarineForwardSpeed) * speedFactor;
   }
-  return engineTargetSpeed * speedFactor;
+  return Math.max(-maxSubmarineReverseSpeed, engineTargetSpeed * speedFactor);
 }
 
 function toggleBombBayView() {
@@ -3917,16 +3922,34 @@ function explodeDepthCharge(charge) {
   if (distance > 1800) return;
   depthChargeUnderwater?.explode(charge);
   torpedoSystem.hits += 1;
-  const start = torpedoSystem.hitEffects.length;
+  let start = torpedoSystem.hitEffects.length;
   if (start < 180) createTorpedoShipWaterColumn(torpedoSystem, position, charge.heading);
-  else if (start < 220) createRangeSplash(torpedoSystem, position, charge.heading);
+  else {
+    // Keep a visible column under load, replacing old effects within the existing budget.
+    while (torpedoSystem.hitEffects.length > 217) disposeTorpedoHitEffect(torpedoSystem.hitEffects.shift());
+    start = torpedoSystem.hitEffects.length;
+    createCompactDepthChargeColumn(torpedoSystem, position, charge.heading);
+  }
+  let foamRadius = 0;
   // Reuse the bounded water-effect geometry, increasing size instead of particle count.
   for (const effect of torpedoSystem.hitEffects.slice(start)) {
     if (effect.light || effect.skyFlash) continue;
     effect.mesh.scaling.scaleInPlace(1.6);
     effect.baseScale.scaleInPlace(1.6);
     effect.velocity.scaleInPlace(1.35);
+    if (effect.surfaceBurst) {
+      // Match the actual surface patches near their largest visible extent.
+      // This runs only on detonation, never in the frame loop.
+      const vertices = effect.mesh.getVerticesData("position");
+      const growth = easeOutCubic(.9);
+      const sx = effect.baseScale.x * (1 + growth * effect.grow.x);
+      const sz = effect.baseScale.z * (1 + growth * effect.grow.z);
+      for (let i = 0; i < vertices.length; i += 3) {
+        foamRadius = Math.max(foamRadius, Math.hypot(vertices[i] * sx, vertices[i + 2] * sz));
+      }
+    }
   }
+  depthChargeFoam?.add(position, foamRadius || undefined);
   const strength = Math.max(0, 1 - distance / 100);
   ramShake = Math.max(ramShake, strength * 0.28);
 
@@ -7213,6 +7236,8 @@ function applyServerGameSnapshot(snapshot) {
 
   depthChargeUnderwater ??= createDepthChargeUnderwater(scene, torpedoBoatVisualScale);
   depthChargeUnderwater.sync(snapshot.instanceId, snapshot.depthCharges ?? [], snapshot.t);
+  depthChargeFoam ??= createDepthChargeFoam(scene, torpedoBoatVisualScale);
+  depthChargeFoam.sync(snapshot.instanceId);
   syncServerTorpedoes(
     Array.isArray(snapshot.torpedoes) ? snapshot.torpedoes : [],
     Array.isArray(snapshot.torpedoImpacts) ? snapshot.torpedoImpacts : [],
@@ -10618,8 +10643,8 @@ function updateSubmarinePeriscopeWake(wake, depthState, speed, time, dt = 1 / 60
   const visibleMast = sourcePosition && sourcePosition.y + (periscopeMastTop + periscopeLiftAtDepth(
     (sourcePosition.y - submarineWaterlineY) / submarineVisualScale)) * submarineVisualScale > 0;
   const emitting = depthState === submarineDepthStates.periscope && visibleMast
-    && periscopeSpeed > submarinePeriscopeWakeQuietSpeed;
-  wake.strength = emitting ? periscopeFoamStrength(speed, submarinePeriscopeWakeQuietSpeed, submarinePeriscopeWakeFullSpeed) : 0;
+    && periscopeSpeed > 0;
+  wake.strength = emitting ? periscopeFoamStrength(speed, submarinePeriscopeWakeSlowSpeed, submarinePeriscopeWakeFullSpeed) : 0;
   if (sourcePosition) wake.surfaceFoam.update(sourcePosition, sourceHeading, speed, wake.strength, dt);
   wake.root.setEnabled(wake.surfaceFoam.snapshot().active > 0);
 
@@ -10852,6 +10877,23 @@ function installScenarioTestHooks() {
     depthChargeEffects() {
       return { activeRacks: activeDepthChargeAnimators.size, effects: torpedoSystem.hitEffects.length,
         hits: torpedoSystem.hits, shake: ramShake, audio: depthChargeAudio?.state ?? "none", readyAt: depthChargeReadyAt };
+    },
+    depthChargeColumnsForTest(count = 1) {
+      const columns = [];
+      for (let i = 0; i < count; i++) {
+        explodeDepthCharge({ x: -12, z: 8 + i * 2, heading: 0 });
+        columns.push(torpedoSystem.hitEffects.filter(e => e.mesh?.name.startsWith(`torpedo_ship_water_column_${torpedoSystem.hits}_`)
+          || e.mesh?.name.startsWith(`depth_charge_compact_column_${torpedoSystem.hits}_`)).length);
+      }
+      return { columns, effects: torpedoSystem.hitEffects.length };
+    },
+    depthChargeFoamForTest(action = "state", dt = 0) {
+      depthChargeFoam ??= createDepthChargeFoam(scene, torpedoBoatVisualScale);
+      if (action === "add") depthChargeFoam.add({ x: -12, z: 8 });
+      if (action === "explode") explodeDepthCharge({ x: -12, z: 8, heading: 0 });
+      if (action === "reset") depthChargeFoam.reset();
+      depthChargeFoam.update(dt);
+      return depthChargeFoam.snapshot();
     },
     underwaterChargesForTest(action) {
       depthChargeUnderwater ??= createDepthChargeUnderwater(scene, torpedoBoatVisualScale);
@@ -15026,6 +15068,15 @@ function createMuzzleEffect(system, position, heading, tubeSide, sourceSpeed = 0
   }
 }
 
+function disposeTorpedoHitEffect(effect) {
+  if (effect.light) effect.light.dispose();
+  if (effect.mesh) {
+    if (effect.disposeTexture && effect.texture) effect.texture.dispose();
+    if (effect.disposeMaterial && effect.mesh.material) effect.mesh.material.dispose();
+    effect.mesh.dispose();
+  }
+}
+
 function updateTorpedoSystem(system, dt, time, enemyMotions, landZones, playerPosition) {
   let playerHit = 0;
   let playerHitPosition = null;
@@ -15034,12 +15085,7 @@ function updateTorpedoSystem(system, dt, time, enemyMotions, landZones, playerPo
     effect.age += dt;
     const t = effect.age / effect.lifetime;
     if (t >= 1) {
-      if (effect.light) effect.light.dispose();
-      if (effect.mesh) {
-        if (effect.disposeTexture && effect.texture) effect.texture.dispose();
-        if (effect.disposeMaterial && effect.mesh.material) effect.mesh.material.dispose();
-        effect.mesh.dispose();
-      }
+      disposeTorpedoHitEffect(effect);
       return false;
     }
 
@@ -15556,6 +15602,24 @@ function createGunfireSinkingFoam(system, position, heading, duration) {
   }
 }
 
+function createCompactDepthChargeColumn(system, position, heading) {
+  for (let i = 0; i < 3; i++) {
+    const mesh = createJaggedHitWall(`depth_charge_compact_column_${system.hits}_${i}`,
+      system.scene, 2.2 + i * .8, 7 + i * 1.4, system.hits + i);
+    mesh.parent = system.root;
+    mesh.material = system.materials.foam;
+    mesh.position.copyFrom(position);
+    mesh.position.y += 2 + i * .6;
+    mesh.rotation.y = heading + i * Math.PI / 3;
+    system.hitEffects.push({
+      mesh, age: 0, lifetime: 1.3 + i * .15,
+      origin: mesh.position.clone(), velocity: new Vector3(0, 2.2, 0),
+      gravity: 1.2, baseScale: mesh.scaling.clone(),
+      grow: new Vector3(.6, .5, .6), seed: system.hits + i
+    });
+  }
+}
+
 // Water entry is a brief splash, not a detonation. Reuse one material and the
 // existing effect animation; no extra lights, textures or materials per bomb.
 function createBombWaterSplash(system, position, heading) {
@@ -15767,7 +15831,7 @@ function createTorpedoShipWaterColumn(system, position, heading, scale = 1) {
     );
     surface.rotation.y = heading + i * 0.32;
     system.hitEffects.push({
-      mesh: surface,
+      mesh: surface, surfaceBurst: true,
       age: 0,
       lifetime: 1.62 + i * 0.06,
       origin: surface.position.clone(),
