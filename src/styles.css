@@ -1145,6 +1145,121 @@ body[data-player-vehicle="scout-plane"] .battle-station-panel {
   display: none;
 }
 
+/* Destroyer: longer hull; bridge, look-out, forward flak and forward cannon are the crewed
+   stations, the guns further aft are shown but not yet selectable. Bow points right. */
+.battle-station-extra,
+.battle-station-destroyer-mark {
+  display: none;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-extra {
+  display: grid;
+  min-width: 46px;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-hull {
+  left: 8px;
+  right: 8px;
+  clip-path: polygon(0 42%, 4% 22%, 30% 16%, 80% 18%, 100% 50%, 80% 82%, 30% 84%, 4% 78%, 0 58%);
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-stern-mark,
+body[data-player-hull-type="destroyer"] .battle-station-flak-mark,
+body[data-player-hull-type="destroyer"] .battle-station-tubes {
+  display: none;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-destroyer-mark {
+  display: block;
+  position: absolute;
+  background: rgb(214 247 244 / 18%);
+  pointer-events: none;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-deck {
+  left: 10%;
+  right: 12%;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-bridge-mark {
+  left: 60%;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-cabin {
+  left: 56%;
+}
+
+/* Two funnels. */
+body[data-player-hull-type="destroyer"] .battle-station-funnel {
+  left: 47%;
+  box-shadow: 0 0 0 1px rgb(214 247 244 / 16%), -26px 3px 0 0 rgb(4 13 17 / 72%);
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-cannon-mark {
+  right: 9%;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-destroyer-podest {
+  right: 21%;
+  top: 24px;
+  width: 18px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-destroyer-aft-house {
+  left: 9%;
+  top: 23px;
+  width: 22px;
+  height: 11px;
+  border-radius: 2px;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-cannon {
+  right: 2%;
+  top: 8px;
+  min-width: 56px;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-flak {
+  left: auto;
+  right: 22%;
+  top: 8px;
+  min-width: 56px;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-lookout {
+  left: 50%;
+  top: 8px;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-bridge {
+  left: 62%;
+  top: 48px;
+  min-width: 60px;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-torpedo-precision {
+  right: 2%;
+  top: 48px;
+  min-width: 78px;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-extra-aft-cannon {
+  left: 2%;
+  top: 48px;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-extra-high-flak {
+  left: 17%;
+  top: 8px;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-extra-mid-flak {
+  left: 34%;
+  top: 48px;
+}
+
 body[data-player-vehicle="submarine"] .battle-station-hull {
   left: 15px;
   right: 15px;

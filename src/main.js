@@ -1,8 +1,8 @@
 import { readControllerProfiles, controllerActionsFor } from '../public/controller-bindings.js';
 import { isSubmarineDetectionVisible } from "./submarineDetection.js";
 import { applyShipPaint, submarineFlakMaterials } from "./shipPaint.js";
-import { createFreighterModel, FREIGHTER_WATERLINE_MODEL_Y, freighterBeam, freighterLength } from "./freighterModel.js";
-import { createDestroyerModel, DESTROYER_WATERLINE_MODEL_Y, getDestroyerDeckY } from "./destroyerModel.js";
+import { createFreighterModel, FREIGHTER_WATERLINE_MODEL_Y, freighterBeam, freighterHullSections, freighterLength } from "./freighterModel.js";
+import { createDestroyerModel, DESTROYER_WATERLINE_MODEL_Y, destroyerHullSections, getDestroyerDeckY } from "./destroyerModel.js";
 import { createAudioRecovery } from "./audioRecovery.js";
 import { createUnderwaterShipSound } from "./underwaterShipSound.js";
 import underwaterPropellerUrl from "./assets/audio/underwater-propeller-loop.wav?url";
@@ -176,7 +176,7 @@ const directSideViewSandboxRequested = urlParams.get("setup") === "8"
   || location.pathname.endsWith("/debug/side-view-sandbox");
 function normalizeClientVehicleType(value) {
   const vehicleType = String(value ?? "").trim().toLowerCase();
-  if (["torpedo-boat", "submarine", "scout-plane"].includes(vehicleType)) {
+  if (["torpedo-boat", "destroyer", "submarine", "scout-plane"].includes(vehicleType)) {
     return vehicleType;
   }
   return "torpedo-boat";
@@ -263,6 +263,7 @@ const radarRangeButton = document.getElementById("radarRangeButton");
 const targetRadarButton = document.getElementById("targetRadarButton");
 const flakViewButton = document.getElementById("flakViewButton");
 const cannonViewButton = document.getElementById("cannonViewButton");
+const extraStationButtons = [...document.querySelectorAll(".battle-station-extra[data-station]")];
 const bridgeViewButton = document.getElementById("bridgeViewButton");
 const lookoutViewButton = document.getElementById("lookoutViewButton");
 const lookoutHud = document.getElementById("lookoutHud");
@@ -392,6 +393,19 @@ const torpedoNoseLength = 0.28;
 const torpedoNoseForwardOffset = torpedoBodyLength * 0.5 + torpedoNoseLength;
 const torpedoTailBackwardOffset = torpedoBodyLength * 0.5;
 const torpedoBoatWaterlineY = torpedoBoatModelWaterlineY * torpedoBoatVisualScale;
+// Bow wake for the destroyer's longer, wider hull (bow at z 7.8 instead of 3.7).
+const destroyerWakeLengthScale = 2.1;
+const destroyerWakeWidthScale = 1.6;
+// The destroyer is slower than the torpedo boat: its bow wave is full at its own top speed and
+// larger (boost scales the ribbons), and the stern foam starts at its own, longer stern.
+const destroyerBowWakeFullSpeed = 12.5;
+const destroyerBowWakeBoost = 1.35;
+const destroyerSternFoam = { sternZ: -6.75, bowZ: 7.9, laneScale: 1.45, sizeScale: 1.6, lifeScale: 1.5 };
+const destroyerTrimFactor = 0.15;
+// The heavy destroyer hardly heels in a turn.
+const destroyerHeelFactor = 0.15;
+// Heavy ship: speed and turn follow the telegraph and rudder about three times more slowly.
+const destroyerHandling = { accelerate: 0.15, decelerate: 0.14, turnResponse: 0.8, turnRate: 0.78 };
 const submarineWaterlineY = torpedoBoatWaterlineY - 0.06 * submarineVisualScale;
 // Leave room for the tilted hull above its origin before retiring the wreck.
 const torpedoBoatSinkDepth = Math.abs(underwaterSeaFloorY) + torpedoBoatModelSinkDepth * torpedoBoatVisualScale;
@@ -652,6 +666,19 @@ const botSubmarineMixRequested = urlParams.get("botSubmarines") === "1" || urlPa
 const scoutPlaneMode = (gameState.mode !== "BURN_DOWN" && gameState.sessionId === scoutPlaneSetupId) || selectedVehicleType === "scout-plane";
 const submarineMode = selectedVehicleType === "submarine";
 const playerVehicleType = scoutPlaneMode ? "scout-plane" : (submarineMode ? "submarine" : "torpedo-boat");
+// A destroyer plays like a torpedo boat (stations, weapons, crew); only its hull, guns and radar shape differ.
+const playerHullType = playerVehicleType === "torpedo-boat" && selectedVehicleType === "destroyer" ? "destroyer" : playerVehicleType;
+document.body.dataset.playerHullType = playerHullType;
+// Destroyer guns by crew station. "flak" and "cannon" are the forward guns the torpedo boat
+// stations use; the extra stations swap their gun into boat.sternFlak / boat.bowCannon, so
+// sights, firing and the self-fire lock work unchanged.
+const destroyerGunMounts = { flak: "forwardFlak", cannon: "forwardCannon", "flak-mid": "midFlak", "flak-aft": "highFlak", "cannon-aft": "aftCannon" };
+const destroyerExtraGuns = ["cannon-aft", "flak-aft", "flak-mid"];
+const destroyerGunNamePrefixes = { flak: "fwd", cannon: "fwd", "flak-mid": "mid", "flak-aft": "high", "cannon-aft": "aft" };
+let activeFlakMount = "flak";
+let activeCannonMount = "cannon";
+// Last known aim of every own gun (server state); the active guns use flakYaw / cannonYaw.
+const ownGunAims = {};
 let playerSubmarineDepthState = submarineDepthStates.surface;
 let playerSubmarineDepthOffset = 0;
 let playerSubmarinePeriscopeLift = 0;
@@ -662,7 +689,7 @@ if (sideViewSandboxMode) {
   scene.fogMode = Scene.FOGMODE_NONE;
 }
 const playerId = playerLogin.playerId;
-let crewState = initialCrewView;
+let crewState = normalizeCrewView(initialCrewView);
 let crewSwitchPending = false;
 if (!sideViewSandboxMode) mountCrewInbox(gameEndpoint("/crew-inbox.html"));
 const playerTeamId = getRequestedPlayerTeamId(gameState.ships, playerLogin.teamId);
@@ -795,13 +822,15 @@ const boat = scoutPlaneMode
       scale: submarineVisualScale,
       debugInterior: sideViewSandboxMode
     })
-    : createPlayerBow(
-      scene,
-      materials,
-      "player_bow",
-      playerTeamId,
-      initialPlayerShip ? createShipDesignation(initialPlayerShip) : ""
-    ));
+    : playerHullType === "destroyer"
+      ? createPlayerDestroyer(scene, materials, "player_destroyer", playerTeamId)
+      : createPlayerBow(
+        scene,
+        materials,
+        "player_bow",
+        playerTeamId,
+        initialPlayerShip ? createShipDesignation(initialPlayerShip) : ""
+      ));
 boat.root.position.copyFrom(initialPlayerSpawn.position);
 if (scoutPlaneMode) {
   boat.root.position.y = scoutPlaneCruiseAltitude;
@@ -824,9 +853,10 @@ if (submarineMode && !boat.sternFlak && boat.flakMount) {
 if (!scoutPlaneMode && !boat.bowWake) {
   boat.bowWake = createEnemyBowWake(scene, materials, boat.root, `${boat.root.name}_player`, {
     waterlineY: submarineMode ? submarineWaterlineY : torpedoBoatWaterlineY,
-    lengthScale: submarineMode ? 1.1 : 1,
-    widthScale: submarineMode ? 0.72 : 1,
-    vehicleType: playerVehicleType
+    lengthScale: submarineMode ? 1.1 : (playerHullType === "destroyer" ? destroyerWakeLengthScale : 1),
+    widthScale: submarineMode ? 0.72 : (playerHullType === "destroyer" ? destroyerWakeWidthScale : 1),
+    vehicleType: playerVehicleType,
+    hullType: playerHullType
   });
 }
 if (submarineMode && !boat.periscopeWake) {
@@ -836,10 +866,9 @@ if (submarineMode && !boat.periscopeWake) {
   });
 }
 if (!scoutPlaneMode) applyShipPaint(boat.root);
-if (sideViewSandboxMode && submarineMode) {
-  createSubmarineCameraDebugMarker(scene, boat);
-  window.__seaBattleSideView = { scene, boat };
-}
+if (sideViewSandboxMode && submarineMode) createSubmarineCameraDebugMarker(scene, boat);
+// Sandbox inspection (model part counts, debug markers); never set in a real game.
+if (sideViewSandboxMode) window.__seaBattleSideView = { scene, boat };
 document.body.dataset.playerModelMeshes = String(boat.meshes?.length ?? 0);
 traceStartup("player model ready", { vehicle: playerVehicleType, meshes: boat.root.getChildMeshes(false).length });
 const muzzleLightingMode = ["crew", "water", "none"].includes(urlParams.get("muzzle-lighting"))
@@ -873,6 +902,7 @@ const sceneryFreighter = !sideViewSandboxMode
   ? createSceneryFreighter(scene, materials, world)
   : null;
 document.body.dataset.sceneryFreighter = sceneryFreighter ? "1" : "0";
+const sceneryRadarShips = sceneryFreighter?.radarContact ? [sceneryFreighter.radarContact] : [];
 document.body.dataset.flakDemo = scoutPlaneMode && scoutPlaneExperimentFlakDemo ? "1" : "0";
 document.body.dataset.flakDemoStaticBoats = String(flakDemoMotions.length);
 document.body.dataset.meshCount = String(scene.meshes.length);
@@ -914,6 +944,12 @@ function handleGameKeyDown(event) {
 
   if (playerActive && lookoutViewActive && event.key?.toLowerCase() === "z") {
     if (!event.repeat) toggleLookoutBinoculars();
+    event.preventDefault();
+    return;
+  }
+  if (playerActive && playerHullType === "destroyer" && event.shiftKey && !event.repeat
+    && ["KeyC", "KeyF", "KeyG"].includes(event.code)) {
+    setBattleStation({ KeyC: "cannon-aft", KeyF: "flak-aft", KeyG: "flak-mid" }[event.code]);
     event.preventDefault();
     return;
   }
@@ -1342,7 +1378,7 @@ const RADAR_MODE_OVERRIDE_MS = 10000;
 let radarMode = "radar";
 let radarModeOverride = null;
 let radarModeOverrideUntil = 0;
-let flakYaw = submarineMode ? submarineFlakRestYaw : Math.PI;
+let flakYaw = submarineMode ? submarineFlakRestYaw : (selectedVehicleType === "destroyer" ? 0 : Math.PI);
 let flakPitch = submarineMode ? submarineFlakRestPitch : 0;
 let cannonYaw = 0;
 let cannonPitch = 0.04;
@@ -1660,7 +1696,20 @@ const submarineTorpedoLaunchDefaults = {
   runStartZ: 5.45
 };
 
+// One fixed tube per side on the destroyer's forecastle: DESTROYER_TUBE in destroyerModel.js,
+// mouth at z 6.18 (centre 5.3 + half length 0.88). The torpedo (0.88 model units long) starts with
+// its tail at the mouth and enters the water only at z 6.95, where the full bow is well inboard
+// of the tube (half width 0.45 against x 0.62); nearer the mouth it would drop along the hull.
+const destroyerTorpedoLaunchDefaults = {
+  tubeX: 0.62,
+  startZ: 6.18 + 0.44,
+  startY: 1.21,
+  waterEntryZ: 6.95,
+  runStartZ: 7.25
+};
+
 function torpedoTubeLaunchTuning(vehicleType = "torpedo-boat") {
+  if (vehicleType === "destroyer") return destroyerTorpedoLaunchDefaults;
   return vehicleType === "submarine" ? submarineTorpedoLaunchDefaults : torpedoLaunchDefaults;
 }
 
@@ -1725,7 +1774,7 @@ enemyMotions
   .forEach((enemyMotion, index) => startLocalEnemyEventSource(enemyMotion, index));
 
 if (crewState) {
-  setBattleStation(crewState.station, true);
+  setBattleStation(crewState.mount, true);
   const leave = document.createElement("button");
   leave.className = "crew-leave";
   leave.textContent = "Von Bord gehen";
@@ -1874,14 +1923,16 @@ scene.onBeforeRenderObservable.add(() => {
     const targetSpeed = scoutPlaneMode
       ? scoutPlaneTargetSpeed + (scoutPlaneMaxDiveSpeed - scoutPlaneTargetSpeed) * diveRatio
       : getPlayerEngineTargetSpeed();
-    const response = scoutPlaneMode ? 1.1 : (Math.abs(targetSpeed) > Math.abs(speed) ? 0.45 : 0.42);
+    const heavy = playerHullType === "destroyer";
+    const response = scoutPlaneMode ? 1.1 : Math.abs(targetSpeed) > Math.abs(speed)
+      ? (heavy ? destroyerHandling.accelerate : 0.45) : (heavy ? destroyerHandling.decelerate : 0.42);
     speed += (targetSpeed - speed) * Math.min(1, dt * response);
 
     const turnStrength = getPlayerTurnStrength(speed);
     const rudderGrip = scoutPlaneMode ? clamp(Math.abs(speed) / 7.2, 0.24, 1) : clamp(Math.abs(speed) / 4.2, 0, 1);
     const steer = rudderDegrees / torpedoBoatMaxRudderDegrees;
-    const targetTurnVelocity = steer * turnStrength * rudderGrip;
-    turnVelocity += (targetTurnVelocity - turnVelocity) * Math.min(1, dt * (scoutPlaneMode ? 1.75 : 2.0));
+    const targetTurnVelocity = steer * turnStrength * rudderGrip * (heavy ? destroyerHandling.turnRate : 1);
+    turnVelocity += (targetTurnVelocity - turnVelocity) * Math.min(1, dt * (scoutPlaneMode ? 1.75 : heavy ? destroyerHandling.turnResponse : 2.0));
     const previousHeading = heading;
     heading += turnVelocity * dt;
     holdWeaponWorldHeading(previousHeading, heading);
@@ -1962,7 +2013,9 @@ scene.onBeforeRenderObservable.add(() => {
       ? 0.16
       : (cannonViewActive && !scoutPlaneMode ? 0.12 : bridgeViewStabilization)));
   const submarineWakeExposure = submarineMode ? getSubmarineWakeExposureRatio(playerSubmarineDepthOffset) : 1;
-  const bob = (Math.sin(time * 2.1) * 0.08 + Math.sin(time * 3.8 + 1.6) * 0.035) * shipStabilization;
+  // The destroyer lies calm in the water: no wave motion, only trim and heel in turns.
+  const waveMotion = playerHullType === "destroyer" ? 0 : 1;
+  const bob = (Math.sin(time * 2.1) * 0.08 + Math.sin(time * 3.8 + 1.6) * 0.035) * shipStabilization * waveMotion;
   if (playerActive) {
     if (submarineMode) {
       updatePlayerSubmarineDiveMotion(dt);
@@ -1971,13 +2024,13 @@ scene.onBeforeRenderObservable.add(() => {
       ? scoutPlaneAltitude
       : (submarineMode ? getPlayerSubmarineWaterlineY() : torpedoBoatWaterlineY) + bob * getPlayerSubmarineBobbingRatio();
     const submarineUnderwaterMotionFactor = submarineMode ? getPlayerSubmarineBobbingRatio() : 1;
-    const torpedoBoatTrimPitch = scoutPlaneMode ? 0 : getTorpedoBoatTrimPitch(speed);
+    const torpedoBoatTrimPitch = scoutPlaneMode ? 0 : getTorpedoBoatTrimPitch(speed, playerHullType);
     const submarineMotionFactor = submarineMode ? 0.08 * submarineUnderwaterMotionFactor : 1;
     const submarineRollFactor = submarineMode ? 0.04 * submarineUnderwaterMotionFactor : 1;
     boat.root.rotationQuaternion = Quaternion.FromEulerAngles(
-      scoutPlaneMode ? scoutPlanePitch : (torpedoBoatTrimPitch + Math.sin(time * 2.6) * 0.025 * shipStabilization) * submarineMotionFactor,
+      scoutPlaneMode ? scoutPlanePitch : (torpedoBoatTrimPitch + Math.sin(time * 2.6) * 0.025 * shipStabilization * waveMotion) * submarineMotionFactor,
       heading,
-      scoutPlaneMode ? -turnVelocity * 2.8 : (-turnVelocity * 0.5 + Math.sin(time * 1.9) * 0.018) * shipStabilization * submarineRollFactor
+      scoutPlaneMode ? -turnVelocity * 2.8 : (-turnVelocity * 0.5 * (playerHullType === "destroyer" ? destroyerHeelFactor : 1) + Math.sin(time * 1.9) * 0.018 * waveMotion) * shipStabilization * submarineRollFactor
     );
     if (!scoutPlaneMode) {
       if (submarineWakeExposure <= 0.01) {
@@ -2328,10 +2381,16 @@ function gamepadAction(action) {
 
 function setBattleStation(station, confirmed = false) {
   if (station === "lookout" && (scoutPlaneMode || submarineMode)) return;
-  if (crewState && !confirmed && crewState.station !== (station === "torpedo" ? "bridge" : station)) {
+  if (crewState && !confirmed && (crewState.mount ?? crewState.station) !== (station === "torpedo" ? "bridge" : station)) {
     void changeCrewStation(station);
     return;
   }
+  if (boat?.guns) {
+    const weapon = gunStationWeapon(station);
+    selectPlayerGunMount(weapon === "flak" ? station : "flak");
+    selectPlayerGunMount(weapon === "cannon" ? station : "cannon");
+  }
+  station = gunStationWeapon(station) ?? station;
   if (submarineMode && playerSubmarineDepthState !== submarineDepthStates.surface && station === "flak") {
     updateBattleStationButtons();
     return;
@@ -2391,7 +2450,85 @@ function setBattleStation(station, confirmed = false) {
 }
 
 function crewCommand(fields) {
-  return { playerId, shipId: crewState.shipId, revision: crewState.revision, station: crewState.station, ...fields };
+  return { playerId, shipId: crewState.shipId, revision: crewState.revision, station: crewState.mount ?? crewState.station, ...fields };
+}
+
+/** "flak" or "cannon" for a gun station (the destroyer's "flak-mid", "flak-aft", "cannon-aft" too), else null. */
+function gunStationWeapon(station) {
+  if (station === "flak" || String(station ?? "").startsWith("flak-")) return "flak";
+  if (station === "cannon" || String(station ?? "").startsWith("cannon-")) return "cannon";
+  return null;
+}
+
+/** Keeps the server's station as mount; station becomes the weapon kind, which the views and controls use. */
+function normalizeCrewView(view) {
+  if (!view) return view;
+  const mount = view.mount ?? view.station;
+  return { ...view, mount, station: gunStationWeapon(mount) ?? mount };
+}
+
+// Same as the server's Destroyer.restYaw / restPitch: away from the superstructure. The mid flak
+// rests raised, ahead and slightly to starboard, so it would fire over the forward funnel and past the mast.
+// Plain function bodies (no module constant): the models are built before later constants initialise.
+function destroyerGunRestYaw(mount) {
+  if (mount === "cannon-aft" || mount === "flak-aft") return Math.PI;
+  return mount === "flak-mid" ? 0.4 : 0;
+}
+
+function destroyerGunRestPitch(mount) {
+  return mount === "flak-mid" ? 0.75 : 0;
+}
+
+/** Puts the destroyer gun of {@code station} under the flak or cannon controls; the previous one keeps its aim. */
+function selectPlayerGunMount(station) {
+  const weapon = gunStationWeapon(station);
+  if (!weapon || !boat?.guns) return;
+  const current = weapon === "flak" ? activeFlakMount : activeCannonMount;
+  const gun = boat.guns[destroyerGunMounts[station]];
+  if (current === station || !gun) return;
+  const hiddenKey = weapon === "flak" ? "flakViewHiddenMeshes" : "cannonViewHiddenMeshes";
+  boat[hiddenKey]?.forEach((mesh) => mesh.setEnabled(true));
+  boat[hiddenKey] = gun.viewHiddenMeshes ?? [];
+  const aim = ownGunAims[station] ?? { yaw: destroyerGunRestYaw(station), pitch: destroyerGunRestPitch(station) };
+  if (weapon === "flak") {
+    ownGunAims[current] = { yaw: flakYaw, pitch: flakPitch };
+    boat.sternFlak = gun;
+    activeFlakMount = station;
+    flakYaw = aim.yaw;
+    flakPitch = aim.pitch;
+    flakAimDisplay.shipId = null;
+  } else {
+    ownGunAims[current] = { yaw: cannonYaw, pitch: cannonPitch };
+    boat.bowCannon = gun;
+    activeCannonMount = station;
+    cannonYaw = aim.yaw;
+    cannonPitch = aim.pitch;
+    cannonAimDisplay.shipId = null;
+  }
+  document.body.dataset.flakMount = activeFlakMount;
+  document.body.dataset.cannonMount = activeCannonMount;
+  applyOwnIdleGunAims();
+}
+
+function applyDestroyerGunAim(gun, aim) {
+  if (!gun?.mount || !aim) return;
+  gun.mount.rotation.y = aim.yaw;
+  if (gun.elevationRoot) gun.elevationRoot.rotation.x = -aim.pitch;
+}
+
+/** The own destroyer guns nobody here controls follow the server. */
+function applyOwnIdleGunAims() {
+  if (!boat?.guns) return;
+  for (const [mount, gunName] of Object.entries(destroyerGunMounts)) {
+    if (mount === activeFlakMount || mount === activeCannonMount) continue;
+    applyDestroyerGunAim(boat.guns[gunName], ownGunAims[mount]);
+  }
+}
+
+function extraGunAimsByMount(values) {
+  if (!Array.isArray(values)) return null;
+  return Object.fromEntries(destroyerExtraGuns.map((mount, index) => [mount, {
+    yaw: Number(values[index * 2]) || 0, pitch: Number(values[index * 2 + 1]) || 0 }]));
 }
 
 function toggleLookoutBinoculars() {
@@ -2499,8 +2636,10 @@ function showCrewWarnings(submarine, aircraft) {
 }
 
 function switchToAssignedVehicle(ship) {
-  if (!ship || ship.state !== "active" || ship.vehicleType === playerVehicleType) return false;
-  localStorage.setItem("vehicleType", ship.vehicleType);
+  // Compare hulls: a destroyer reports "destroyer" but plays in torpedo-boat mode.
+  if (!ship || ship.state !== "active" || ship.vehicleType === playerHullType) return false;
+  // MEAK's @LocalStorage reads {"value": ...}; a bare string breaks the start page.
+  localStorage.setItem("vehicleType", JSON.stringify({ value: ship.vehicleType }));
   const next = new URL(location.href);
   next.searchParams.set("vehicle", ship.vehicleType);
   location.replace(next.href);
@@ -2533,14 +2672,15 @@ function showRoundResult(snapshot) {
 function applyCrewView(view) {
   if (!view || switchToAssignedVehicle(view.ship)) return;
   if (crewState && view.revision < crewState.revision) return;
-  const changed = !crewState || crewState.station !== view.station;
+  view = normalizeCrewView(view);
+  const changed = !crewState || crewState.mount !== view.mount;
   if (crewState && view.lookoutReset !== crewState.lookoutReset) {
     lookoutYaw = 0;
     lookoutPitch = 0;
   }
   crewState = view;
   if (changed) {
-    setBattleStation(view.station, true);
+    setBattleStation(view.mount, true);
     if (view.ship?.id === view.shipId && view.ship.state === "active") {
       alignPlayerBoatToServerShip(view.ship);
       if (view.station === "bridge") playerServerTarget = null;
@@ -2777,6 +2917,8 @@ function getPlayerSubmarineSpeedFactor() {
 
 function getPlayerEngineTargetSpeed() {
   const engineTargetSpeed = engineOrders[engineOrder].speed;
+  // The destroyer runs at the surfaced submarine's speeds.
+  if (playerHullType === "destroyer") return clamp(engineTargetSpeed, -maxSubmarineReverseSpeed, maxSubmarineForwardSpeed);
   if (!submarineMode) return engineTargetSpeed;
   const speedFactor = getPlayerSubmarineSpeedFactor();
   if (engineTargetSpeed > 0) {
@@ -2997,6 +3139,7 @@ function getPlayerCameraSetup(forward) {
 }
 
 function getBridgeWindowCameraLocalPosition() {
+  if (boat?.bridgeCamera) return boat.bridgeCamera;
   const bridgeBaseZ = 0.64;
   const bridgeBaseDepth = 0.76;
   const bridgeBaseHeight = 0.414;
@@ -3427,6 +3570,14 @@ function getRadarRangeForMode(mode) {
   return clientRadarRange * (radarRangeFactors[rangeMode] ?? radarRangeFactors.far);
 }
 
+for (const button of extraStationButtons) {
+  button.addEventListener("click", (event) => {
+    setBattleStation(button.dataset.station);
+    button.blur();
+    event.stopPropagation();
+  });
+}
+
 function setupFlakViewControl(button) {
   if (!button) return;
   updateBattleStationButtons();
@@ -3449,6 +3600,11 @@ function setupBridgeViewControl(button) {
 }
 
 function configureVehicleHud() {
+  if (playerHullType === "destroyer") {
+    // Same keys as on the torpedo boat; the labels say which of the destroyer's guns they man.
+    flakViewButton?.querySelector("span")?.replaceChildren("Flak vorn");
+    cannonViewButton?.querySelector("span")?.replaceChildren("Kanone vorn");
+  }
   if (!submarineMode) return;
   if (alignWeaponsLabel) {
     alignWeaponsLabel.textContent = "Flak ausrichten:";
@@ -3724,13 +3880,18 @@ function alignWeaponsForBridge(mode = "flat") {
   const airDefense = mode === "air-defense";
   const flakWorldPitch = airDefense ? weaponAlignAirDefenseFlakPitch : weaponAlignFlatFlakPitch;
   const cannonWorldPitch = airDefense ? weaponAlignAirDefenseCannonPitch : weaponAlignFlatCannonPitch;
+  // On the destroyer each gun rests facing away from the superstructure.
+  const flakRestYaw = playerHullType === "destroyer" ? destroyerGunRestYaw(activeFlakMount) : Math.PI;
+  const cannonRestYaw = playerHullType === "destroyer" ? destroyerGunRestYaw(activeCannonMount) : 0;
   weaponAlignTarget = {
-    flakYaw: Math.PI,
+    flakYaw: flakRestYaw,
     flakWorldPitch,
-    flakPitch: flakPitchForWorldPitch(Math.PI, flakWorldPitch),
-    cannonYaw: 0,
+    // The mid flak keeps its raised rest in both modes: flat it would point at the forward funnel.
+    flakPitch: playerHullType === "destroyer" && activeFlakMount === "flak-mid"
+      ? destroyerGunRestPitch("flak-mid") : flakPitchForWorldPitch(flakRestYaw, flakWorldPitch),
+    cannonYaw: cannonRestYaw,
     cannonWorldPitch,
-    cannonPitch: cannonPitchForWorldPitch(0, cannonWorldPitch),
+    cannonPitch: cannonPitchForWorldPitch(cannonRestYaw, cannonWorldPitch),
     mode: airDefense ? "air-defense" : "flat"
   };
   document.body.dataset.weaponAlign = weaponAlignTarget.mode;
@@ -3898,7 +4059,8 @@ function updateEngineAudio(force = false) {
   }
   if (!engineSound) return;
   const orderSpeed = engineOrders[engineOrder].speed;
-  const maximum = orderSpeed < 0 ? Math.abs(engineOrders[0].speed) : (submarineMode ? maxSubmarineForwardSpeed : engineOrders.at(-1).speed);
+  const slowHull = submarineMode || playerHullType === "destroyer";
+  const maximum = orderSpeed < 0 ? Math.abs(engineOrders[0].speed) : (slowHull ? maxSubmarineForwardSpeed : engineOrders.at(-1).speed);
   const torpedoInterior = playerVehicleType === "torpedo-boat" && !flakViewActive && !lookoutViewActive;
   const stationSoundGain = playerVehicleType === "torpedo-boat" ? 1.4 : 1;
   let grounded = !scoutPlaneMode && time < engineGroundedUntil && Math.abs(orderSpeed) > .01;
@@ -3920,11 +4082,12 @@ function updateEngineAudio(force = false) {
     // The ventilation is a constant interior sound: once at periscope depth it keeps that level deeper down.
     fanGainScale: atOrBelowPeriscopeDepth ? 1.25 * Math.SQRT2 * 10 ** (2 / 20) : 1,
     submarine: submarineMode,
+    hull: playerHullType,
     deepSubmerged: submarineMode && Math.abs(playerSubmarineDepthOffset) > Math.abs(submarineDepthOffsets.periscope) + 0.05,
     surfacePower: orderSpeed < 0
       ? Math.abs(orderSpeed) / maximum
-      : Math.min(orderSpeed, submarineMode ? maxSubmarineForwardSpeed : Infinity)
-        / (submarineMode ? maxSubmarineForwardSpeed : engineOrders[7].speed),
+      : Math.min(orderSpeed, slowHull ? maxSubmarineForwardSpeed : Infinity)
+        / (slowHull ? maxSubmarineForwardSpeed : engineOrders[7].speed),
     power: maximum > 0 ? Math.abs(orderSpeed) / maximum : 0,
     active: playerDamageState === "active" && !document.hidden && !serverRestartPending,
     muted: engineSoundMuted
@@ -4110,11 +4273,16 @@ function shortestAngleDelta(from, to) {
 function updateBattleStationButtons() {
   bridgeViewButton?.classList.toggle("is-active", !lookoutViewActive && !flakViewActive && !cannonViewActive && !torpedoScopeActive);
   lookoutViewButton?.classList.toggle("is-active", lookoutViewActive);
-  flakViewButton?.classList.toggle("is-active", flakViewActive);
-  cannonViewButton?.classList.toggle("is-active", cannonViewActive);
+  flakViewButton?.classList.toggle("is-active", flakViewActive && activeFlakMount === "flak");
+  cannonViewButton?.classList.toggle("is-active", cannonViewActive && activeCannonMount === "cannon");
+  for (const button of extraStationButtons) {
+    const mount = button.dataset.station;
+    button.classList.toggle("is-active", mount === activeFlakMount && flakViewActive || mount === activeCannonMount && cannonViewActive);
+  }
   torpedoAidButton?.classList.toggle("is-active", torpedoScopeActive);
   if (crewState) {
-    for (const [station, button] of [["lookout", lookoutViewButton], ["bridge", bridgeViewButton], ["bridge", torpedoAidButton], ["flak", flakViewButton], ["cannon", cannonViewButton]]) {
+    for (const [station, button] of [["lookout", lookoutViewButton], ["bridge", bridgeViewButton], ["bridge", torpedoAidButton], ["flak", flakViewButton], ["cannon", cannonViewButton],
+      ...extraStationButtons.map((extra) => [extra.dataset.station, extra])]) {
       if (!button) continue;
       const occupant = crewState.members.find(m => m.station === station);
       const occupied = occupant && occupant.playerId !== playerId;
@@ -4122,9 +4290,9 @@ function updateBattleStationButtons() {
       button.classList.toggle("crew-occupied", Boolean(occupied));
       button.dataset.occupant = occupant?.name ?? "";
       button.title = occupied ? `Besetzt: ${occupant.name}` : occupant ? "Deine Position" : "Frei";
-      button.setAttribute("aria-label", `${station === "lookout" ? "Ausguck" : station === "bridge" ? "Bruecke" : station === "flak" ? "Flak" : "Kanone"}: ${button.title}`);
+      button.setAttribute("aria-label", `${button.dataset.label ?? (station === "lookout" ? "Ausguck" : station === "bridge" ? "Bruecke" : station === "flak" ? "Flak" : "Kanone")}: ${button.title}`);
     }
-    document.body.dataset.crewStation = crewState.station;
+    document.body.dataset.crewStation = crewState.mount ?? crewState.station;
     document.body.dataset.crewMembers = String(crewState.members.length);
   }
   for (const [weapon, button] of [["cannon", lookoutCannonButton], ["flak", lookoutFlakButton]]) {
@@ -4141,7 +4309,8 @@ function updateBattleStationButtons() {
     torpedoAidButton.classList.toggle("is-disabled", torpedoDisabled);
   }
   updateCannonSightDisplay();
-  const nothingFree = crewState?.station === "bridge" && ["flak", "cannon", "lookout"].every(station =>
+  const nothingFree = crewState?.station === "bridge" && ["flak", "cannon", "lookout",
+    ...(playerHullType === "destroyer" ? destroyerExtraGuns : [])].every(station =>
     crewState.members.some(m => m.station === station));
   if (alignWeaponsButton) alignWeaponsButton.disabled = !!nothingFree;
   if (alignAirDefenseButton) {
@@ -7200,6 +7369,12 @@ function applyServerGameSnapshot(snapshot) {
       if (crewState.station !== "flak") { flakYaw = ownShip.flakYaw; flakPitch = ownShip.flakPitch; }
       if (crewState.station !== "cannon") { cannonYaw = ownShip.cannonYaw; cannonPitch = ownShip.cannonPitch; }
     }
+    if (boat?.guns) {
+      Object.assign(ownGunAims, extraGunAimsByMount(ownShip.extraGunAims), {
+        flak: { yaw: ownShip.flakYaw, pitch: ownShip.flakPitch },
+        cannon: { yaw: ownShip.cannonYaw, pitch: ownShip.cannonPitch } });
+      applyOwnIdleGunAims();
+    }
     const assignedShipChanged = playerServerShipId !== ownShip.id;
     if (assignedShipChanged && playerServerSnapshotReceived && playerServerShipId) {
       sendClientGameEvent("player-ship-change-pending", {
@@ -7692,7 +7867,7 @@ function applyGameStreamMessage(data) {
 function createWreckMotion(wreck, age) {
   const ship = wreck.ship;
   const existing = enemyMotions.find(motion => motion.id === ship.id
-    && motion.vehicleType === getShipVehicleType(ship) && motion.lifeId === (ship.lifeId ?? 0));
+    && motion.hullType === getShipHullType(ship) && motion.lifeId === (ship.lifeId ?? 0));
   let motion = existing;
   if (existing) {
     enemyMotions.splice(enemyMotions.indexOf(existing), 1);
@@ -7734,7 +7909,7 @@ function createWreckMotion(wreck, age) {
 function updateOrCreateRemoteShip(ship) {
   const existing = enemyMotions.find((motion) => motion.id === ship.id);
   if (existing) {
-    if (existing.vehicleType === getShipVehicleType(ship) && existing.lifeId === (ship.lifeId ?? 0)) {
+    if (existing.hullType === getShipHullType(ship) && existing.lifeId === (ship.lifeId ?? 0)) {
       applyServerShipSnapshot(existing, ship);
       updateRemoteVehicleObserverVisibility(existing);
       return existing;
@@ -7899,6 +8074,10 @@ function applyRemoteWeaponAim(motion, ship) {
   if (motion.boat?.bowCannon?.elevationRoot) {
     motion.boat.bowCannon.elevationRoot.rotation.x = -motion.cannonPitch;
   }
+  const extraAims = motion.boat?.guns ? extraGunAimsByMount(ship.extraGunAims) : null;
+  if (extraAims) {
+    for (const mount of destroyerExtraGuns) applyDestroyerGunAim(motion.boat.guns[destroyerGunMounts[mount]], extraAims[mount]);
+  }
 }
 
 function escapeHtml(value) {
@@ -8009,7 +8188,8 @@ function updateNavigationInstruments(mapCanvas, radarCanvas, radarStatus, player
     torpedoFiringHeading: heading,
     targetLineMode: radarTargetLineMode === "hidden" ? "torpedo" : radarTargetLineMode,
     radarTorpedoes: radarTorpedoSnapshots,
-    bridgeWeaponHeading: !scoutPlaneMode ? heading : null
+    bridgeWeaponHeading: !scoutPlaneMode ? heading : null,
+    sceneryShips: sceneryRadarShips
   });
   document.body.dataset.radarHeading = String(Math.round(normalizeAngle(radarHeading) * 180 / Math.PI));
 }
@@ -8371,7 +8551,13 @@ function drawRadarInstrument(canvas, statusElement, playerPosition, radarContact
   const visibleContacts = contacts.filter((contact) => !contact.blocked);
   visibleContacts.forEach((contact) => {
     const contactPoint = worldToRadarPoint(contact.position, playerPosition, centerX, centerY, scale, heading);
-    drawRadarContactMarker(ctx, contactPoint.x, contactPoint.y, contact.team, false, contact.heading, heading, monochromeMode ? "" : contact.label, contact.vehicleType, contactMarkerScale, monochromeMode, contact.depthState);
+    drawRadarContactMarker(ctx, contactPoint.x, contactPoint.y, contact.team, false, contact.heading, heading, monochromeMode ? "" : contact.label, contact.hullType ?? contact.vehicleType, contactMarkerScale, monochromeMode, contact.depthState);
+  });
+  // Client-side scenery ships: drawn only, never targets or radar-mode triggers.
+  (options.sceneryShips ?? []).forEach((ship) => {
+    if (distance2D(playerPosition, ship.position) > radarRange) return;
+    const point = worldToRadarPoint(ship.position, playerPosition, centerX, centerY, scale, heading);
+    drawRadarContactMarker(ctx, point.x, point.y, "neutral", false, ship.heading, heading, "", ship.hullType, contactMarkerScale, monochromeMode);
   });
 
   if (Array.isArray(options.radarTorpedoes) && options.radarTorpedoes.length > 0) {
@@ -8963,8 +9149,10 @@ function mapShipColor(ship) {
 }
 
 function drawRadarContactMarker(ctx, x, y, team, isPlayer = false, contactHeading = null, radarHeading = 0, label = "", vehicleType = "torpedo-boat", markerScale = 1, monochromeMode = false, depthState = "surface") {
-  const color = monochromeMode ? "#d6f8ff" : (team === "light" ? "#7fd7ff" : "#ff6b4a");
-  const ring = monochromeMode ? "rgba(214, 248, 255, 0.34)" : (team === "light" ? "rgba(127, 215, 255, 0.42)" : "rgba(255, 107, 74, 0.48)");
+  const neutral = team === "neutral";
+  const color = monochromeMode ? "#d6f8ff" : (neutral ? "#c9c3a8" : (team === "light" ? "#7fd7ff" : "#ff6b4a"));
+  const ring = monochromeMode ? "rgba(214, 248, 255, 0.34)"
+    : (neutral ? "rgba(201, 195, 168, 0.36)" : (team === "light" ? "rgba(127, 215, 255, 0.42)" : "rgba(255, 107, 74, 0.48)"));
   const scaledMarker = Number.isFinite(markerScale) && markerScale > 0 ? markerScale : 1;
   const radius = (isPlayer ? 4.2 : 4) * scaledMarker;
 
@@ -8986,16 +9174,22 @@ function drawRadarContactMarker(ctx, x, y, team, isPlayer = false, contactHeadin
       drawRadarPlaneMarker(ctx, x, y, color, relativeHeading, scaledMarker);
     } else if (vehicleType === "submarine") {
       drawRadarSubmarineMarker(ctx, x, y, color, relativeHeading, scaledMarker);
+    } else if (vehicleType === "destroyer") {
+      drawRadarDestroyerMarker(ctx, x, y, color, relativeHeading, scaledMarker);
+    } else if (vehicleType === "freighter") {
+      drawRadarFreighterMarker(ctx, x, y, color, relativeHeading, scaledMarker);
     } else {
       drawRadarShipMarker(ctx, x, y, color, relativeHeading, scaledMarker);
     }
   } else {
     drawInstrumentMarker(ctx, x, y, color, radius);
   }
+  // Larger hulls get a larger ring, so the size difference reads at a glance.
+  const ringRadius = radius + 3.2 * scaledMarker + (isPlayer ? 0 : (radarHullRingExtra[vehicleType] ?? 0) * scaledMarker);
   ctx.strokeStyle = ring;
   ctx.lineWidth = clamp(1.2 * scaledMarker, 0.8, 1.4);
   ctx.beginPath();
-  ctx.arc(x, y, radius + 3.2 * scaledMarker, 0, Math.PI * 2);
+  ctx.arc(x, y, ringRadius, 0, Math.PI * 2);
   ctx.stroke();
 
   if (!isPlayer && label) {
@@ -9018,7 +9212,9 @@ function drawRadarUnderwaterHullMarker(ctx, x, y, color, relativeHeading, vehicl
   const toPoint = createRadarMarkerPointMapper(x, y, relativeHeading, hullScale);
   const submarine = vehicleType === "submarine";
   const submerged = submarine && (depthState === "periscope" || depthState === "submerged");
-  const sections = submarine ? submarineRadarHullSections() : torpedoBoatRadarHullSections();
+  const sections = submarine ? submarineRadarHullSections()
+    : vehicleType === "destroyer" ? destroyerRadarHullSections()
+      : vehicleType === "freighter" ? freighterRadarHullSections() : torpedoBoatRadarHullSections();
 
   ctx.save();
   ctx.fillStyle = submarine ? "rgba(214, 248, 255, 0.7)" : "rgba(214, 248, 255, 0.64)";
@@ -9044,6 +9240,15 @@ function torpedoBoatRadarHullSections() {
     z: section.z,
     halfWidth: section.topWidth * 0.5
   }));
+}
+
+// Underwater (monochrome) radar: true outlines, scaled like the torpedo boat's.
+function destroyerRadarHullSections() {
+  return destroyerHullSections().map((section) => ({ z: section.z, halfWidth: section.topWidth * 0.5 }));
+}
+
+function freighterRadarHullSections() {
+  return freighterHullSections().map((section) => ({ z: section.z, halfWidth: section.topWidth * 0.5 }));
 }
 
 function submarineRadarHullSections() {
@@ -9263,6 +9468,62 @@ function drawRadarShipMarker(ctx, x, y, color, relativeHeading, markerScale = 1)
   ctx.closePath();
   ctx.stroke();
   ctx.fill();
+}
+
+const radarHullRingExtra = { destroyer: 3.2, freighter: 4.4 };
+
+// Torpedo boat marker is 12.2 long; the destroyer is clearly longer and slimmer, with a bridge stroke.
+function drawRadarDestroyerMarker(ctx, x, y, color, relativeHeading, markerScale = 1) {
+  const toPoint = createRadarMarkerPointMapper(x, y, relativeHeading, markerScale);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = "rgba(2, 16, 21, 0.86)";
+  ctx.lineWidth = clamp(1.3 * markerScale, 0.8, 1.45);
+  ctx.beginPath();
+  moveToRadarMarkerPoint(ctx, toPoint, 0, 11.2);
+  lineToRadarMarkerPoint(ctx, toPoint, 2.3, 5.4);
+  lineToRadarMarkerPoint(ctx, toPoint, 2.5, -6.2);
+  lineToRadarMarkerPoint(ctx, toPoint, 1.7, -8.6);
+  lineToRadarMarkerPoint(ctx, toPoint, -1.7, -8.6);
+  lineToRadarMarkerPoint(ctx, toPoint, -2.5, -6.2);
+  lineToRadarMarkerPoint(ctx, toPoint, -2.3, 5.4);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.fill();
+  ctx.strokeStyle = "rgba(2, 16, 21, 0.7)";
+  ctx.lineWidth = clamp(1.1 * markerScale, 0.7, 1.25);
+  ctx.beginPath();
+  moveToRadarMarkerPoint(ctx, toPoint, -1.4, 4.0);
+  lineToRadarMarkerPoint(ctx, toPoint, 1.4, 4.0);
+  moveToRadarMarkerPoint(ctx, toPoint, 0, 2.6);
+  lineToRadarMarkerPoint(ctx, toPoint, 0, -5.4);
+  ctx.stroke();
+}
+
+// Broad, blunt merchant hull with a square stern.
+function drawRadarFreighterMarker(ctx, x, y, color, relativeHeading, markerScale = 1) {
+  const toPoint = createRadarMarkerPointMapper(x, y, relativeHeading, markerScale);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = "rgba(2, 16, 21, 0.86)";
+  ctx.lineWidth = clamp(1.3 * markerScale, 0.8, 1.45);
+  ctx.beginPath();
+  moveToRadarMarkerPoint(ctx, toPoint, 0, 12.4);
+  lineToRadarMarkerPoint(ctx, toPoint, 3.4, 7.6);
+  lineToRadarMarkerPoint(ctx, toPoint, 3.6, -8.8);
+  lineToRadarMarkerPoint(ctx, toPoint, 3.0, -10.4);
+  lineToRadarMarkerPoint(ctx, toPoint, -3.0, -10.4);
+  lineToRadarMarkerPoint(ctx, toPoint, -3.6, -8.8);
+  lineToRadarMarkerPoint(ctx, toPoint, -3.4, 7.6);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.fill();
+  ctx.strokeStyle = "rgba(2, 16, 21, 0.6)";
+  ctx.lineWidth = clamp(1.0 * markerScale, 0.65, 1.15);
+  ctx.beginPath();
+  for (const z of [4.6, -1.6]) {
+    moveToRadarMarkerPoint(ctx, toPoint, -2.2, z);
+    lineToRadarMarkerPoint(ctx, toPoint, 2.2, z);
+  }
+  ctx.stroke();
 }
 
 function drawRadarSubmarineMarker(ctx, x, y, color, relativeHeading, markerScale = 1) {
@@ -9507,8 +9768,9 @@ function createShipDesignation(ship) {
   const match = String(ship.id ?? "").match(/(\d+)$/);
   const number = match ? Number.parseInt(match[1], 10) : 0;
   const base = getTeamDefinition(ship.teamId)?.shipBase ?? 50;
-  const vehicleType = getShipVehicleType(ship);
-  const prefix = vehicleType === "scout-plane" ? "F" : (vehicleType === "submarine" ? "U" : "S");
+  const vehicleType = getShipHullType(ship);
+  // Z for Zerstörer, S for the torpedo boat (Schnellboot).
+  const prefix = vehicleType === "scout-plane" ? "F" : vehicleType === "submarine" ? "U" : vehicleType === "destroyer" ? "Z" : "S";
   return `${prefix} ${base + number}`;
 }
 
@@ -9588,10 +9850,9 @@ function createFreighterPreview(scene, materials, parent, playerPosition) {
   };
 }
 
-function createDestroyerPreview(scene, materials, parent, playerPosition) {
-  const teamId = sanitizeTeamId(urlParams.get("previewTeam")) || playerTeamId;
-  const teamMaterials = getPlayerShipTeamMaterials(materials, teamId);
-  const name = "preview_destroyer";
+// Hull, the torpedo boat's guns unchanged in size, depth charges and paint.
+// isPlayer selects the detailed gun variants used close to the camera.
+function createArmedDestroyer(scene, materials, name, teamMaterials, isPlayer) {
   const destroyer = createDestroyerModel(scene, {
     name,
     teamMaterials,
@@ -9600,19 +9861,19 @@ function createDestroyerPreview(scene, materials, parent, playerPosition) {
     scale: torpedoBoatVisualScale
   });
   const { root, anchors } = destroyer;
-  // The torpedo boat's own guns, unchanged in size, on the destroyer's decks and platforms.
   const forwardCannon = createBowCannon(scene, materials, root, `${name}_fwd`, teamMaterials,
-    anchors.forwardCannon.z, true, { deckY: anchors.forwardCannon.deckY });
+    anchors.forwardCannon.z, isPlayer, { deckY: anchors.forwardCannon.deckY });
   const forwardFlak = createSternFlak(scene, materials, root, `${name}_fwd`, teamMaterials,
-    anchors.forwardFlak.z, true, { deckY: anchors.forwardFlak.deckY, breechBlock: true });
+    anchors.forwardFlak.z, isPlayer, { deckY: anchors.forwardFlak.deckY, breechBlock: true });
   forwardFlak.mount.rotation.y = 0;
   const midFlak = createSternFlak(scene, materials, root, `${name}_mid`, teamMaterials,
-    anchors.midFlak.z, true, { deckY: anchors.midFlak.deckY, breechBlock: true });
-  midFlak.mount.rotation.y = 0;
+    anchors.midFlak.z, isPlayer, { deckY: anchors.midFlak.deckY, breechBlock: true });
+  midFlak.mount.rotation.y = destroyerGunRestYaw("flak-mid");
+  if (midFlak.elevationRoot) midFlak.elevationRoot.rotation.x = -destroyerGunRestPitch("flak-mid");
   const highFlak = createSternFlak(scene, materials, root, `${name}_high`, teamMaterials,
-    anchors.highFlak.z, true, { deckY: anchors.highFlak.deckY, breechBlock: true });
+    anchors.highFlak.z, isPlayer, { deckY: anchors.highFlak.deckY, breechBlock: true });
   const aftCannon = createBowCannon(scene, materials, root, `${name}_aft`, teamMaterials,
-    anchors.aftCannon.z, true, { deckY: anchors.aftCannon.deckY });
+    anchors.aftCannon.z, isPlayer, { deckY: anchors.aftCannon.deckY });
   aftCannon.mount.rotation.y = Math.PI;
   // Stern racks plus two pairs of side throwers; the rack builder places them for the
   // torpedo boat, so move them to the destroyer's stern and thrower stands.
@@ -9624,6 +9885,66 @@ function createDestroyerPreview(scene, materials, parent, playerPosition) {
     rack.root.position.z = anchors.throwers[index].z;
   }));
   applyShipPaint(root);
+  return {
+    root,
+    anchors,
+    guns: { forwardCannon, forwardFlak, midFlak, highFlak, aftCannon },
+    depthCharges: sternAndThrowers,
+    extraDepthCharges: secondThrowers
+  };
+}
+
+// The crewed stations use the forward cannon and the forward flak; the other guns are scenery for now.
+function createPlayerDestroyer(scene, materials, name, teamId) {
+  const destroyer = createArmedDestroyer(scene, materials, name, getPlayerShipTeamMaterials(materials, teamId), true);
+  const { forwardCannon, forwardFlak } = destroyer.guns;
+  const eye = destroyer.anchors.bridgeEye;
+  const roof = destroyer.anchors.bridgeRoof;
+  return {
+    root: destroyer.root,
+    // The model's meshes are not pickable, so the self-fire lock uses this list instead.
+    ownShotMeshes: new Set(destroyer.root.getChildMeshes(false)),
+    bowCannon: forwardCannon,
+    sternFlak: forwardFlak,
+    depthCharges: destroyer.depthCharges,
+    extraDepthCharges: destroyer.extraDepthCharges,
+    guns: destroyer.guns,
+    flakDeckView: null,
+    flakViewHiddenMeshes: forwardFlak.viewHiddenMeshes ?? [],
+    cannonViewHiddenMeshes: forwardCannon.viewHiddenMeshes ?? [],
+    // The eye sits just ahead of the windows, so no part of the bridge needs hiding.
+    bridgeViewHiddenMeshes: [],
+    bridgeCamera: {
+      roofPosition: new Vector3(roof.x, roof.y, roof.z),
+      position: new Vector3(eye.x, eye.y, eye.z),
+      target: new Vector3(eye.x, eye.y - 0.035, eye.z + 72)
+    }
+  };
+}
+
+function createEnemyDestroyer(scene, materials, name, teamId) {
+  const destroyer = createArmedDestroyer(scene, materials, name, getShipTeamMaterials(materials, teamId), false);
+  const bowWake = createEnemyBowWake(scene, materials, destroyer.root, name, {
+    lengthScale: destroyerWakeLengthScale,
+    widthScale: destroyerWakeWidthScale,
+    hullType: "destroyer"
+  });
+  return {
+    root: destroyer.root,
+    bowWake,
+    bowCannon: destroyer.guns.forwardCannon,
+    sternFlak: destroyer.guns.forwardFlak,
+    depthCharges: destroyer.depthCharges,
+    guns: destroyer.guns
+  };
+}
+
+function createDestroyerPreview(scene, materials, parent, playerPosition) {
+  const teamId = sanitizeTeamId(urlParams.get("previewTeam")) || playerTeamId;
+  const destroyer = createArmedDestroyer(scene, materials, "preview_destroyer",
+    getPlayerShipTeamMaterials(materials, teamId), true);
+  const { root, anchors } = destroyer;
+  const { forwardCannon, forwardFlak, midFlak, highFlak, aftCannon } = destroyer.guns;
 
   root.parent = parent;
   const requestedGap = urlParams.has("previewGap") ? Number(urlParams.get("previewGap")) : NaN;
@@ -9690,6 +10011,7 @@ function createSceneryFreighter(scene, materials, parent) {
         mesh.freezeWorldMatrix();
       }
       freighter.root.freezeWorldMatrix();
+      freighter.radarContact = { position: center, heading, hullType: "freighter" };
       document.body.dataset.sceneryFreighterSector = formatMapSector(center);
       document.body.dataset.sceneryFreighterLighthouseDistance = distance.toFixed(0);
       document.body.dataset.sceneryFreighterAt = `${center.x.toFixed(0)},${center.z.toFixed(0)}`;
@@ -9790,6 +10112,9 @@ function createRemoteVehicleModel(scene, materials, name, ship) {
   if (isScoutPlaneShip(ship)) {
     return createScoutPlane(scene, materials, name, ship.teamId, false);
   }
+  if (getShipHullType(ship) === "destroyer") {
+    return createEnemyDestroyer(scene, materials, name, ship.teamId);
+  }
   if (getShipVehicleType(ship) === "submarine") {
     const submarine = createSubmarineModel(scene, materials, {
       name,
@@ -9831,6 +10156,11 @@ function createRemoteVehicleModel(scene, materials, name, ship) {
   );
 }
 
+// Hull shape for models, radar and torpedo tubes; the destroyer otherwise behaves as a torpedo boat.
+function getShipHullType(ship) {
+  return ship?.vehicleType === "destroyer" ? "destroyer" : getShipVehicleType(ship);
+}
+
 function getShipVehicleType(ship) {
   if (ship?.vehicleType === "scout-plane") return "scout-plane";
   if (ship?.vehicleType === "submarine") return "submarine";
@@ -9861,7 +10191,7 @@ function stableHashString(value) {
 }
 
 function vehicleTypeFromShipId(shipId) {
-  const match = String(shipId ?? "").match(/-[FSU]\d+$/i);
+  const match = String(shipId ?? "").match(/-[FSUZ]\d+$/i);
   if (!match) return null;
   const prefix = match[0][1].toUpperCase();
   if (prefix === "F") return "scout-plane";
@@ -9937,6 +10267,7 @@ function createEnemyMotion(vehicle, heading, engineOrder, index = 0, serverShip 
     teamId: serverShip?.teamId ?? "unknown",
     controlledBy: serverShip?.controlledBy ?? "local",
     vehicleType: getShipVehicleType(serverShip),
+    hullType: getShipHullType(serverShip),
     serverState: serverShip?.state ?? "active",
     root,
     bowWake: vehicle.bowWake,
@@ -10061,15 +10392,16 @@ function updateEnemyMotion(motion, dt, time, playerPosition, landZones) {
   motion.root.position.addInPlace(forward.scale(motion.speed * dt));
   updateRemoteSubmarineDiveMotion(motion, dt);
   const waterlineY = getRemoteMotionWaterlineY(motion);
-  const bobAmplitude = motion.vehicleType === "submarine"
+  const waveMotion = motion.hullType === "destroyer" ? 0 : 1;
+  const bobAmplitude = (motion.vehicleType === "submarine"
     ? enemyTorpedoBoatBobAmplitude * getRemoteSubmarineBobbingRatio(motion) * 0.45
-    : enemyTorpedoBoatBobAmplitude;
+    : enemyTorpedoBoatBobAmplitude) * waveMotion;
   motion.root.position.y = waterlineY + Math.sin(time * 1.6 + 1.9) * bobAmplitude;
-  const trimPitch = getTorpedoBoatTrimPitch(motion.speed);
-  const roll = -motion.turnVelocity * 0.42 + motion.rollImpulse + Math.sin(time * 1.4) * 0.01;
+  const trimPitch = getTorpedoBoatTrimPitch(motion.speed, motion.hullType);
+  const roll = -motion.turnVelocity * 0.42 * (motion.hullType === "destroyer" ? destroyerHeelFactor : 1) + motion.rollImpulse + Math.sin(time * 1.4) * 0.01 * waveMotion;
   const seaMotion = getRemoteSubmarineBobbingRatio(motion);
   motion.root.rotationQuaternion = Quaternion.FromEulerAngles(
-    (trimPitch + Math.sin(time * 1.9 + 0.8) * 0.015) * seaMotion,
+    (trimPitch + Math.sin(time * 1.9 + 0.8) * 0.015 * waveMotion) * seaMotion,
     motion.heading,
     roll * seaMotion
   );
@@ -10117,15 +10449,16 @@ function updateServerEnemyMotion(motion, dt, time) {
   } else {
     updateRemoteSubmarineDiveMotion(motion, dt);
     const waterlineY = getRemoteMotionWaterlineY(motion);
-    const bobAmplitude = motion.vehicleType === "submarine"
+    const waveMotion = motion.hullType === "destroyer" ? 0 : 1;
+    const bobAmplitude = (motion.vehicleType === "submarine"
       ? enemyTorpedoBoatBobAmplitude * getRemoteSubmarineBobbingRatio(motion) * 0.45
-      : enemyTorpedoBoatBobAmplitude;
+      : enemyTorpedoBoatBobAmplitude) * waveMotion;
     motion.root.position.y = waterlineY + Math.sin(time * 1.6 + 1.9) * bobAmplitude;
-    const trimPitch = getTorpedoBoatTrimPitch(motion.speed);
-    const roll = Math.sin(time * 1.4) * 0.01;
+    const trimPitch = getTorpedoBoatTrimPitch(motion.speed, motion.hullType);
+    const roll = Math.sin(time * 1.4) * 0.01 * waveMotion;
     const seaMotion = getRemoteSubmarineBobbingRatio(motion);
     motion.root.rotationQuaternion = Quaternion.FromEulerAngles(
-      (trimPitch + Math.sin(time * 1.9 + 0.8) * 0.015) * seaMotion,
+      (trimPitch + Math.sin(time * 1.9 + 0.8) * 0.015 * waveMotion) * seaMotion,
       motion.heading,
       roll * seaMotion
     );
@@ -10426,6 +10759,7 @@ function getSnapshotRadarContacts() {
       controlledBy: ship.controlledBy ?? "bot",
       label: createRadarContactLabel(ship),
       vehicleType: getShipVehicleType(ship),
+      hullType: getShipHullType(ship),
       y: ship.y,
       depthState: getShipDepthState(ship),
       position: new Vector3(ship.x, 0.28, ship.z),
@@ -10716,14 +11050,15 @@ function updateEnemyBowWake(wake, speed, time, dt = 1 / 60, sourcePosition = nul
   const isSubmarineWake = wake.vehicleType === "submarine";
   const targetStrength = forwardSpeed <= 0.02
     ? 0
-    : clamp(0.08 + smoothstep(0, enemyBowWakeFullSpeed, forwardSpeed) * 0.92, 0, 1);
+    : clamp(0.08 + smoothstep(0, wake.fullSpeed ?? enemyBowWakeFullSpeed, forwardSpeed) * 0.92, 0, 1);
   const response = targetStrength > wake.strength ? 4.2 : 0.65;
   wake.strength += (targetStrength - wake.strength) * Math.min(1, dt * response);
-  const wakeIntensity = wake.strength;
+  // Visibility stays within 0..1; the destroyer's boost only enlarges the ribbons.
+  const wakeIntensity = wake.strength * (wake.boost ?? 1);
   const wakeLift = wakeIntensity * 0.018;
   const foamIntensity = speed < -.02
-    ? clamp(0.08 + smoothstep(0, enemyBowWakeFullSpeed, Math.abs(speed)) * .92, 0, 1)
-    : wakeIntensity;
+    ? clamp(0.08 + smoothstep(0, wake.fullSpeed ?? enemyBowWakeFullSpeed, Math.abs(speed)) * .92, 0, 1)
+    : wake.strength;
   if (sourcePosition) wake.sternFoam?.update(sourcePosition, sourceHeading, speed, foamIntensity, dt);
   wake.root.setEnabled(forwardSpeed > 0.02 || wakeIntensity > 0.025);
   if (sourcePosition) {
@@ -10857,9 +11192,11 @@ function wakeRowVisibility(strength, row) {
   return clamp(strength * 3.8 - (row - 1) * 0.52, 0, 1);
 }
 
-function getTorpedoBoatTrimPitch(speedValue) {
+function getTorpedoBoatTrimPitch(speedValue, hullType = "torpedo-boat") {
   const forwardSpeed = Math.max(0, speedValue);
-  return -smoothstep(torpedoBoatTrimStartSpeed, torpedoBoatTrimFullSpeed, forwardSpeed) * Math.abs(torpedoBoatMaxTrimPitch);
+  // The heavy destroyer hardly lifts its bow at speed.
+  const hullFactor = hullType === "destroyer" ? destroyerTrimFactor : 1;
+  return -smoothstep(torpedoBoatTrimStartSpeed, torpedoBoatTrimFullSpeed, forwardSpeed) * Math.abs(torpedoBoatMaxTrimPitch) * hullFactor;
 }
 
 function createTorpedoSystem(scene, materials, parent) {
@@ -11443,7 +11780,7 @@ function installScenarioTestHooks() {
       return aimPlayerCannonAtWorldPoint(target);
     },
     cannonShotLineAt(angles) {
-      setBattleStation("cannon");
+      setBattleStation(angles?.mount ?? "cannon");
       cannonYaw = normalizeAngle(Number(angles?.yaw ?? 0));
       cannonPitch = clamp(Number(angles?.pitch ?? 0), cannonMinPitch, cannonMaxPitch);
       updatePlayerCannonMount();
@@ -11462,7 +11799,7 @@ function installScenarioTestHooks() {
       };
     },
     flakShotLineAt(angles) {
-      setBattleStation("flak");
+      setBattleStation(angles?.mount ?? "flak");
       flakYaw = normalizeAngle(Number(angles?.yaw ?? 0));
       flakPitch = clamp(Number(angles?.pitch ?? 0), flakMinPitch, flakMaxPitch);
       updatePlayerFlakMount();
@@ -11724,7 +12061,7 @@ function installScenarioTestHooks() {
       }
       return depthChargeUnderwater.state();
     },
-    playerTorpedoLaunchPreview(vehicleType = playerVehicleType) {
+    playerTorpedoLaunchPreview(vehicleType = playerHullType) {
       const left = shipTorpedoTubeLaunchPoints(boat.root.position, heading, -1, vehicleType);
       const right = shipTorpedoTubeLaunchPoints(boat.root.position, heading, 1, vehicleType);
       return [left, right].map((launch) => ({
@@ -12404,8 +12741,11 @@ function updateCannonBarrelRecoil(cannon, now) {
   cannon.barrel.position.z = cannon.barrelBaseZ - cannonBarrelRecoilDistance * recoil;
 }
 
+// The destroyer is 41 m long: a forward gun firing aft must test the whole ship.
+const destroyerOwnShotLength = 44;
+
 function cannonShotWouldHitOwnBoat(shot) {
-  return shotWouldHitOwnBoat(shot, 0.7, 26, "cannon");
+  return shotWouldHitOwnBoat(shot, 0.7, boat?.ownShotMeshes ? destroyerOwnShotLength : 26, "cannon");
 }
 
 async function reportPlayerCannonShot(shot) {
@@ -12521,7 +12861,7 @@ function getPlayerFlakShot() {
 
 function flakShotWouldHitOwnBoat(shot) {
   return shotWouldHitOwnBoat(shot, 0.12, 2.2, "flak-periscope")
-    || shotWouldHitOwnBoat(shot, 0.72, 19, "flak");
+    || shotWouldHitOwnBoat(shot, 0.72, boat?.ownShotMeshes ? destroyerOwnShotLength : 19, "flak");
 }
 
 function shotWouldHitOwnBoat(shot, startDistance, length, weapon) {
@@ -12542,6 +12882,7 @@ function ownShotSafetyRadius(weapon) {
 function isOwnBoatShotBlocker(mesh, weapon = "") {
   if (!mesh || mesh === boat.root || !isNodeDescendantOf(mesh, boat.root)) return false;
   if (typeof mesh.isEnabled === "function" && !mesh.isEnabled()) return false;
+  if (boat.ownShotMeshes) return isOwnDestroyerShotBlocker(mesh, weapon);
   if (mesh.isVisible === false || mesh.isPickable === false) return false;
   const name = String(mesh.name ?? "");
   if (weapon === "flak-periscope") return name.includes("_periscope_");
@@ -12551,6 +12892,23 @@ function isOwnBoatShotBlocker(mesh, weapon = "") {
     name.includes("_designation_plate")
     || name.includes("_wake_")
     || name.includes("_ring_sight")
+    || name.includes("_sight_spoke")
+    || name.includes("_sight_bracket")
+  );
+}
+
+// Destroyer: every part of the ship blocks, including the other guns in their current
+// position (the forward flak can stand in the cannon's line of fire and vice versa).
+// Only the firing gun itself and the sight helpers are left out.
+function isOwnDestroyerShotBlocker(mesh, weapon) {
+  if (weapon === "flak-periscope") return false;
+  if (!boat.ownShotMeshes.has(mesh) || mesh.isVisible === false) return false;
+  const name = String(mesh.name ?? "");
+  const firing = weapon === "flak" ? `${boat.root.name}_${destroyerGunNamePrefixes[activeFlakMount]}_flak_`
+    : weapon === "cannon" ? `${boat.root.name}_${destroyerGunNamePrefixes[activeCannonMount]}_cannon_` : null;
+  if (firing && name.startsWith(firing)) return false;
+  return !(
+    name.includes("_ring_sight")
     || name.includes("_sight_spoke")
     || name.includes("_sight_bracket")
   );
@@ -14137,7 +14495,7 @@ function firePlayerTorpedo(system, shipRoot, heading, turnVelocity, shipSpeed, n
   // Firing while turning is the normal attack maneuver. Aim very slightly into the current turn
   // so the shot feels tied to the tube direction, without making torpedoes steer after launch.
   const launchHeading = heading + clamp(turnVelocity, -0.42, 0.42) * 0.2;
-  const launch = shipTorpedoTubeLaunchPoints(shipRoot.position, launchHeading, tubeSide, playerVehicleType);
+  const launch = shipTorpedoTubeLaunchPoints(shipRoot.position, launchHeading, tubeSide, playerHullType);
 
   const root = new TransformNode(`torpedo_${system.nextId}`, system.scene);
   root.parent = system.root;
@@ -14201,7 +14559,7 @@ function fireEnemyTorpedo(system, motion, targetPosition, now) {
   motion.nextTube = 1 - motion.nextTube;
   motion.nextFireTime = now + 34 + motion.numericIndex * 4.5;
   system.nextEnemyFireTime = now + 18;
-  const launch = shipTorpedoTubeLaunchPoints(motion.root.position, launchHeading, tubeSide, motion.vehicleType);
+  const launch = shipTorpedoTubeLaunchPoints(motion.root.position, launchHeading, tubeSide, motion.hullType ?? motion.vehicleType);
 
   const root = new TransformNode(`enemy_torpedo_${system.nextId}`, system.scene);
   root.parent = system.root;
@@ -14530,7 +14888,7 @@ function getServerTorpedoLaunch(system, snapshot, snapshotServerTime = null) {
   if (isOwnTorpedo && isFreshShipLaunch && boat?.root?.position && distance2D(boat.root.position, serverPosition) < 35) {
     const launchHeading = Number.isFinite(heading) ? heading : 0;
     const right = getRightVector(launchHeading);
-    const ownVehicleType = submarineMode ? "submarine" : playerVehicleType;
+    const ownVehicleType = submarineMode ? "submarine" : playerHullType;
     const tuning = torpedoTubeLaunchTuning(ownVehicleType);
     const serverOffset = serverPosition.subtract(boat.root.position);
     const sideOffset = serverOffset.x * right.x + serverOffset.z * right.z;
@@ -14576,7 +14934,7 @@ function getServerTorpedoLaunch(system, snapshot, snapshotServerTime = null) {
       ?? (shooterShip ? new Vector3(shooterShip.x, remoteVehicleY(shooterShip), shooterShip.z) : null);
     if (shooterPosition) {
       const tubeSide = snapshot.tubeSide === -1 || snapshot.tubeSide === 1 ? snapshot.tubeSide : 1;
-      const shooterVehicleType = shooterMotion?.vehicleType ?? getShipVehicleType(shooterShip);
+      const shooterVehicleType = shooterMotion?.hullType ?? getShipHullType(shooterShip);
       const launch = shipTorpedoTubeLaunchPoints(shooterPosition, heading, tubeSide, shooterVehicleType);
       document.body.dataset.serverTorpedoLaunch = "remote-tube";
       return {
@@ -17942,6 +18300,7 @@ function createEnemyBowWake(scene, materials, parent, name, options = {}) {
   const waterlineY = Number.isFinite(options.waterlineY) ? options.waterlineY : torpedoBoatWaterlineY;
   const vehicleType = options.vehicleType === "submarine" ? "submarine" : "torpedo-boat";
   const isSubmarineWake = vehicleType === "submarine";
+  const destroyer = options.hullType === "destroyer";
   const surfaceY = -waterlineY / Math.max(0.001, root.scaling.y) + 0.018;
 
   const segments = [];
@@ -17977,8 +18336,11 @@ function createEnemyBowWake(scene, materials, parent, name, options = {}) {
 
   root.setEnabled(false);
   return { root, segments, churn, strength: 0, waterlineY, surfaceY, vehicleType,
+    fullSpeed: destroyer ? destroyerBowWakeFullSpeed : enemyBowWakeFullSpeed,
+    boost: destroyer ? destroyerBowWakeBoost : 1,
     sternFoam: createSternFoam(scene, name, root.scaling.x,
-      { state: createSternFoamState(root.scaling.x, 144, { submarine: isSubmarineWake }) }) };
+      { state: createSternFoamState(root.scaling.x, destroyer ? 192 : 144,
+        { submarine: isSubmarineWake, hull: destroyer ? destroyerSternFoam : null }) }) };
 }
 
 function createSubmarinePeriscopeWake(scene, materials, parent, name, options = {}) {

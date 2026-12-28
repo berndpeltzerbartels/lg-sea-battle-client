@@ -143,3 +143,19 @@ test('grounded diesel strains only while propulsion is commanded at the surface'
     assert.equal(engineMix({depth:0,power:1,grounded:true,...extra}).strained,false);
   }
 });
+
+test('the destroyer engine is lower, quieter and muffled compared with the torpedo boat', () => {
+  for (const surfacePower of [0, 0.5, 1]) {
+    const state = { depth: 0, power: surfacePower, surfacePower, submarine: false };
+    const boat = engineMix(state);
+    const destroyer = engineMix({ ...state, hull: 'destroyer' });
+    assert.ok(destroyer.surfaceRate < boat.surfaceRate, 'lower pitch');
+    assert.ok(destroyer.surfaceGain < boat.surfaceGain * 0.65, 'clearly quieter');
+    assert.ok(destroyer.surfaceCutoff < 1000, 'heard through the hull');
+    assert.ok(destroyer.humGain > 0 && destroyer.humFrequency < 50, 'steady low hum');
+    assert.ok(destroyer.smoothing > 2, 'heavy machinery changes slowly');
+  }
+  const muted = engineMix({ depth: 0, power: 1, surfacePower: 1, submarine: false, hull: 'destroyer', muted: true });
+  assert.equal(muted.surfaceGain, 0);
+  assert.equal(muted.humGain, 0);
+});

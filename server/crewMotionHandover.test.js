@@ -45,6 +45,8 @@ test('station handover uses response motion rather than an old streamed position
     const switchToAssignedVehicle = () => false;
     const showSubmarineWarning = () => {}, setBattleStation = () => {};
     const updateBattleStationButtons = () => {}, updateLookoutAimRequests = () => {};
+    ${fn('gunStationWeapon')}
+    ${fn('normalizeCrewView')}
     ${fn('applyCrewView')}
     return view => { applyCrewView(view); return playerServerTarget; };
   `)(ship => aligned.push(ship));
@@ -53,6 +55,15 @@ test('station handover uses response motion rather than an old streamed position
   assert.deepEqual(aligned, [ship]);
   apply({ station: 'flak', revision: 1, shipId: 'boat', ship: { ...ship, z: 100 } });
   assert.equal(aligned.length, 1, 'late crew response cannot rewind the boat');
+});
+
+test('a destroyer extra gun station keeps its mount and works as its weapon kind', () => {
+  const normalize = new Function(`${fn('gunStationWeapon')}\n${fn('normalizeCrewView')}\nreturn normalizeCrewView;`)();
+  assert.deepEqual(normalize({ station: 'flak-mid', revision: 3 }), { station: 'flak', mount: 'flak-mid', revision: 3 });
+  assert.deepEqual(normalize({ station: 'cannon-aft' }), { station: 'cannon', mount: 'cannon-aft' });
+  assert.deepEqual(normalize({ station: 'lookout' }), { station: 'lookout', mount: 'lookout' });
+  const once = normalize({ station: 'flak-aft' });
+  assert.deepEqual(normalize(once), once, 'normalizing twice keeps the mount');
 });
 
 test('rejected bridge motion is corrected, accepted motion and old station replies are not', () => {

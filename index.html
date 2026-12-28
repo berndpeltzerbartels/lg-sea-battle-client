@@ -547,7 +547,19 @@
           <span class="battle-station-bridge-mark"></span>
           <span class="battle-station-flak-mark"></span>
           <span class="battle-station-stern-mark"></span>
+          <span class="battle-station-destroyer-mark battle-station-destroyer-podest"></span>
+          <span class="battle-station-destroyer-mark battle-station-destroyer-aft-house"></span>
         </div>
+        <!-- Destroyer only: the further guns, each a crew station of its own. -->
+        <button class="battle-station battle-station-extra battle-station-extra-aft-cannon" type="button" data-station="cannon-aft" data-label="Kanone achtern" aria-label="Kanone achtern wählen">
+          <span>Kanone achtern</span><kbd>⇧C</kbd>
+        </button>
+        <button class="battle-station battle-station-extra battle-station-extra-high-flak" type="button" data-station="flak-aft" data-label="Flak achtern" aria-label="Flak achtern wählen">
+          <span>Flak achtern</span><kbd>⇧F</kbd>
+        </button>
+        <button class="battle-station battle-station-extra battle-station-extra-mid-flak" type="button" data-station="flak-mid" data-label="Flak Mitte" aria-label="Flak Mitte wählen">
+          <span>Flak Mitte</span><kbd>⇧G</kbd>
+        </button>
         <button id="cannonViewButton" class="battle-station battle-station-cannon" type="button" aria-label="Kanone wählen">
           <span>Kanone</span>
           <kbd>C</kbd>

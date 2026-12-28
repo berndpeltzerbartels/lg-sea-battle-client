@@ -22,6 +22,12 @@ import {
 // returns where they go (anchors).
 
 export const DESTROYER_WATERLINE_MODEL_Y = 0.2;
+// Forecastle positions; the bow is 15% longer ahead of the bridge than first drawn.
+const forwardFlakZ = 4.98;
+const forwardCannonZ = 6.36;
+// Tube centre and side offset; the mouth (z + 0.88) just reaches the narrowing side.
+// The client's destroyerTorpedoLaunchDefaults and the server's HullProfile.DESTROYER match this.
+export const DESTROYER_TUBE = { z: 5.3, x: 0.62, length: 1.76 };
 
 export function destroyerHullSections() {
   return [
@@ -32,9 +38,19 @@ export function destroyerHullSections() {
     { z: 2.06, topWidth: 2.08, chineWidth: 1.74, top: 0.8, chine: -0.08, keel: -0.22 },
     // Forecastle break: a short, steep step up like the torpedo boat's.
     { z: 2.14, topWidth: 2.07, chineWidth: 1.73, top: 1.0, chine: -0.08, keel: -0.22 },
-    { z: 4.5, topWidth: 1.8, chineWidth: 1.4, top: 1.04, chine: -0.06, keel: -0.2 },
-    { z: 6.2, topWidth: 1.05, chineWidth: 0.7, top: 1.1, chine: 0.0, keel: -0.12 },
-    { z: 7.2, topWidth: 0, chineWidth: 0, top: 1.16, chine: 0.12, keel: 0.02 }
+    // Bow: 15% longer than first drawn and convex, full for a long way and narrowing late.
+    { z: 3.0, topWidth: 2.028, chineWidth: 1.663, top: 1.012, chine: -0.08, keel: -0.22 },
+    { z: 3.816, topWidth: 1.987, chineWidth: 1.629, top: 1.024, chine: -0.076, keel: -0.217 },
+    { z: 4.584, topWidth: 1.871, chineWidth: 1.534, top: 1.044, chine: -0.063, keel: -0.203 },
+    { z: 5.256, topWidth: 1.703, chineWidth: 1.396, top: 1.067, chine: -0.042, keel: -0.181 },
+    { z: 5.832, topWidth: 1.503, chineWidth: 1.233, top: 1.089, chine: -0.017, keel: -0.152 },
+    { z: 6.312, topWidth: 1.29, chineWidth: 1.058, top: 1.109, chine: 0.008, keel: -0.121 },
+    { z: 6.744, topWidth: 1.052, chineWidth: 0.863, top: 1.129, chine: 0.036, keel: -0.088 },
+    { z: 7.104, topWidth: 0.809, chineWidth: 0.663, top: 1.146, chine: 0.062, keel: -0.055 },
+    { z: 7.392, topWidth: 0.569, chineWidth: 0.467, top: 1.161, chine: 0.084, keel: -0.026 },
+    { z: 7.608, topWidth: 0.341, chineWidth: 0.28, top: 1.172, chine: 0.103, keel: -0.002 },
+    { z: 7.742, topWidth: 0.148, chineWidth: 0.122, top: 1.179, chine: 0.115, keel: 0.013 },
+    { z: 7.8, topWidth: 0.0, chineWidth: 0.0, top: 1.182, chine: 0.12, keel: 0.02 }
   ];
 }
 
@@ -52,6 +68,23 @@ export function destroyerLength() {
  * ({ hull, deck, cabin, funnel }); tubeOpeningMaterial darkens the tube mouths.
  * Returns { root, meshes, anchors }; the caller adds the guns and then applies the paint.
  */
+// Funnels: taller casings and larger funnels with a dark cap; the server's funnel hit boxes match.
+export const DESTROYER_FUNNEL = { casingHeight: 0.38, top: 0.52, bottom: 0.6, height: 1.05 };
+// Raked stem: the keel rises forward of z 6.3, so the stem leans forward instead of standing upright.
+// It changes only the underwater and stem lines; deck, outline and the server's hull stay the same.
+const stemRake = { fromZ: 6.3, lift: 0.75 };
+
+function rakedHullSections() {
+  const sections = destroyerHullSections();
+  const stemZ = sections.at(-1).z;
+  return sections.map((section) => {
+    if (section.z <= stemRake.fromZ) return section;
+    const t = (section.z - stemRake.fromZ) / (stemZ - stemRake.fromZ);
+    const keel = section.keel + stemRake.lift * t ** 1.6;
+    return { ...section, keel, chine: Math.max(section.chine, keel + 0.1) };
+  });
+}
+
 export function createDestroyerModel(scene, { name = "destroyer", teamMaterials, windowMaterial = null, tubeOpeningMaterial = null, scale = 1 }) {
   const root = new TransformNode(name, scene);
   root.scaling.setAll(scale);
@@ -75,18 +108,20 @@ export function createDestroyerModel(scene, { name = "destroyer", teamMaterials,
     add(standingBox(`${name}_${suffix}`, scene, width, height, depth, z, bottomY), teamMaterials.cabin);
 
   const sections = destroyerHullSections();
-  add(createSectionHullMesh(`${name}_hull`, scene, sections), teamMaterials.hull);
+  add(createSectionHullMesh(`${name}_hull`, scene, rakedHullSections()), teamMaterials.hull);
   add(createSectionDeckMesh(`${name}_deck`, scene, sections), teamMaterials.deck);
 
   // Podest for the forward flak: narrower than the deck, lower than the bridge windows.
-  const flakPodest = house("forward_podest", 0.86, 0.16, 0.9, 4.75);
+  const flakPodest = house("forward_podest", 0.86, 0.16, 0.9, forwardFlakZ);
 
   // Bridge: a two-level block on the forecastle, wheelhouse with a window band.
-  const bridgeBase = house("bridge_base", 1.5, 0.72, 1.35, 3.2);
+  // The base reaches 0.3 ahead of the wheelhouse: a bridge ledge with a breastwork, which
+  // frames the captain's view and gives the forecastle a scale.
+  const bridgeBase = house("bridge_base", 1.5, 0.72, 1.6, 3.325);
   const wheelhouseZ = 3.42;
   const wheelhouseDepth = 0.78;
   const wheelhouse = onTop("bridge_house", 1.24, 0.34, wheelhouseDepth, wheelhouseZ, bridgeBase.metadata.topY);
-  onTop("bridge_roof_platform", 0.62, 0.12, 0.42, 3.3, wheelhouse.metadata.topY);
+  const roofPlatform = onTop("bridge_roof_platform", 0.62, 0.12, 0.42, 3.3, wheelhouse.metadata.topY);
   const windowTopY = wheelhouse.metadata.topY - 0.07;
   const windowHeight = 0.11;
   if (windowMaterial) {
@@ -107,6 +142,20 @@ export function createDestroyerModel(scene, { name = "destroyer", teamMaterials,
     }
   }
 
+  const breastworkZ = 3.325 + 0.8 - 0.025;
+  add(standingBox(`${name}_bridge_breastwork`, scene, 1.5, 0.07, 0.04, breastworkZ, bridgeBase.metadata.topY), teamMaterials.hull);
+  for (const side of [-1, 1]) {
+    add(standingBox(`${name}_bridge_breastwork_side_${side < 0 ? "p" : "s"}`, scene, 0.04, 0.07, 0.3,
+      breastworkZ - 0.15, bridgeBase.metadata.topY, side * 0.73), teamMaterials.hull);
+  }
+
+  // Forecastle fitting: a V-shaped breakwater ahead of gun A. No jackstaff: it stood in the forward cannon's line of fire.
+  for (const side of [-1, 1]) {
+    const arm = add(standingBox(`${name}_breakwater_${side < 0 ? "p" : "s"}`, scene, 0.03, 0.065, 0.44, 0, 0, 0), teamMaterials.hull);
+    arm.position.set(side * 0.16, getDestroyerDeckY(6.95) - 0.01, 6.95);
+    arm.rotation.y = side * -0.95;
+  }
+
   // Pole mast behind the bridge.
   const mastHeight = 2.1;
   const mastBottomY = bridgeBase.metadata.topY;
@@ -116,21 +165,27 @@ export function createDestroyerModel(scene, { name = "destroyer", teamMaterials,
 
   // Two funnels on low casings.
   for (const [index, z] of [1.25, -0.95].entries()) {
-    const casing = house(`funnel_casing_${index}`, 0.78, 0.26, 1.0, z);
-    addPlain(cylinder(`${name}_funnel_${index}`, scene, 0.42, 0.5, 0.82, 0, casing.metadata.topY + 0.41, z), teamMaterials.funnel);
+    const funnel = DESTROYER_FUNNEL;
+    const casing = house(`funnel_casing_${index}`, 0.78, funnel.casingHeight, 1.0, z);
+    addPlain(cylinder(`${name}_funnel_${index}`, scene, funnel.top, funnel.bottom, funnel.height, 0, casing.metadata.topY + funnel.height * 0.5, z), teamMaterials.funnel);
+    if (tubeOpeningMaterial) {
+      add(cylinder(`${name}_funnel_cap_${index}`, scene, funnel.top + 0.02, funnel.top + 0.02, 0.07, 0, casing.metadata.topY + funnel.height - 0.03, z), tubeOpeningMaterial);
+    }
   }
 
-  // One fixed tube per side on the forecastle, as on the torpedo boat: the hull narrows
-  // toward the bow, so the mouths reach past the side and a torpedo drops into the water.
+  // One fixed tube per side on the forecastle, as on the torpedo boat. The tube rests on
+  // deck; only the mouth reaches the narrowing side, so a torpedo still drops into the water.
   for (const side of [-1, 1]) {
-    createSideTorpedoTube(`${name}_tube_${side < 0 ? "p" : "s"}`, scene, add, teamMaterials, tubeOpeningMaterial, side, 5.3);
+    createSideTorpedoTube(`${name}_tube_${side < 0 ? "p" : "s"}`, scene, add, teamMaterials, tubeOpeningMaterial, side, DESTROYER_TUBE.z);
   }
 
   // Low platform between the funnels, below the funnel casings, for a third flak.
   const midFlakPodest = house("mid_flak_podest", 0.8, 0.16, 0.78, 0.15);
 
   // High flak platform aft of the second funnel.
-  const highFlakHouse = house("high_flak_house", 1.0, 0.5, 1.0, -2.12);
+  const highFlakHouse = house("high_flak_house", 1.0, 0.32, 1.0, -2.12);
+  // Narrow connecting piece between the aft flak platform and the aft gun's deckhouse.
+  house("aft_connector", 0.5, 0.22, 1.1, -3.15);
 
   // Aft deckhouse carrying the raised aft gun.
   const aftHouse = house("aft_deckhouse", 1.1, 0.3, 1.25, -4.3);
@@ -147,24 +202,26 @@ export function createDestroyerModel(scene, { name = "destroyer", teamMaterials,
     root,
     meshes,
     anchors: {
-      forwardCannon: { z: 5.95, deckY: getDestroyerDeckY(5.95) },
-      forwardFlak: { z: 4.75, deckY: flakPodest.metadata.topY },
+      forwardCannon: { z: forwardCannonZ, deckY: getDestroyerDeckY(forwardCannonZ) },
+      forwardFlak: { z: forwardFlakZ, deckY: flakPodest.metadata.topY },
       midFlak: { z: 0.15, deckY: midFlakPodest.metadata.topY },
       highFlak: { z: -2.12, deckY: highFlakHouse.metadata.topY },
       aftCannon: { z: -4.3, deckY: aftHouse.metadata.topY },
       sternRackZ: -6.0,
       throwers: throwerZ.map((z) => ({ z, x: 0.66 })),
       // Just ahead of the window band, so the preview needs no hidden-mesh list like the torpedo boat's.
-      bridgeEye: { x: 0, y: windowTopY - windowHeight * 0.4, z: wheelhouseZ + wheelhouseDepth * 0.5 + 0.03 }
+      bridgeEye: { x: 0, y: windowTopY - windowHeight * 0.4, z: wheelhouseZ + wheelhouseDepth * 0.5 + 0.03 },
+      // Look-out stands on the roof platform.
+      bridgeRoof: { x: 0, y: roofPlatform.metadata.topY, z: 3.3 }
     }
   };
 }
 
 function createSideTorpedoTube(name, scene, add, teamMaterials, tubeOpeningMaterial, side, z) {
   // Same tube as the torpedo boat's.
-  const tubeLength = 1.76;
+  const tubeLength = DESTROYER_TUBE.length;
   const tubeDiameter = 0.168;
-  const x = side * 0.66;
+  const x = side * DESTROYER_TUBE.x;
   const saddleZ = [z - 0.65, z];
   const tubeY = Math.max(...saddleZ.map(getDestroyerDeckY)) + 0.06 + tubeDiameter * 0.5;
   // "_tube_" in the names keeps the tubes out of the angular paint, as on the torpedo boat.
