@@ -1,6 +1,7 @@
 import { readControllerProfiles, controllerActionsFor } from '../public/controller-bindings.js';
 import { isSubmarineDetectionVisible } from "./submarineDetection.js";
 import { applyShipPaint, submarineFlakMaterials } from "./shipPaint.js";
+import { createFreighterModel, FREIGHTER_WATERLINE_MODEL_Y, freighterBeam, freighterLength } from "./freighterModel.js";
 import { createAudioRecovery } from "./audioRecovery.js";
 import { createUnderwaterShipSound } from "./underwaterShipSound.js";
 import underwaterPropellerUrl from "./assets/audio/underwater-propeller-loop.wav?url";
@@ -632,9 +633,14 @@ const initialCrewView = !sideViewSandboxMode
 const initialAssignedVehicle = initialCrewView?.ship ?? gameState.ships.find(v => v.controlledBy === playerLogin.playerId && v.state === "active");
 const selectedVehicleType = normalizeClientVehicleType(initialAssignedVehicle?.vehicleType ?? urlParams.get("vehicle") ?? readStoredValue("vehicleType"));
 const submarineSandboxRequested = selectedVehicleType === "submarine" || urlParams.get("model") === "submarine";
+// Visual study: a freighter beside the sandbox torpedo boat (sandbox=side-view&model=freighter).
+const freighterPreviewRequested = sideViewSandboxMode && urlParams.get("model") === "freighter";
+const sideViewCameraMaxDistance = freighterPreviewRequested ? 90 : 32;
 const sideViewCameraFovDefault = clamp(Number(urlParams.get("viewFov") ?? "0.78"), 0.28, 1.2);
-const sideViewCameraDistanceDefault = clamp(Number(urlParams.get("viewDistance") ?? (submarineSandboxRequested ? "19" : "11")), -32, 32);
-const sideViewCameraHeightDefault = clamp(Number(urlParams.get("viewHeight") ?? (submarineSandboxRequested ? "1.45" : "0.72")), -0.2, 3.2);
+const sideViewCameraDistanceDefault = clamp(Number(urlParams.get("viewDistance")
+  ?? (freighterPreviewRequested ? "46" : submarineSandboxRequested ? "19" : "11")), -sideViewCameraMaxDistance, sideViewCameraMaxDistance);
+const sideViewCameraHeightDefault = clamp(Number(urlParams.get("viewHeight")
+  ?? (freighterPreviewRequested ? "2.2" : submarineSandboxRequested ? "1.45" : "0.72")), -0.2, 3.2);
 const sideViewCameraModeDefault = urlParams.get("viewMode") === "ship" ? "ship" : "orbit";
 const sideViewCameraXDefault = clamp(Number(urlParams.get("viewX") ?? "0"), -3.2, 3.2);
 const sideViewCameraZDefault = clamp(Number(urlParams.get("viewZ") ?? (submarineSandboxRequested ? "0" : "0.5")), -5.2, 5.2);
@@ -853,6 +859,15 @@ const enemyMotions = createEnemyFleet(
 const flakDemoMotions = scoutPlaneMode && scoutPlaneExperimentFlakDemo
   ? createStaticFlakDemoFleet(scene, materials, world, boat.root.position, heading)
   : [];
+const freighterPreview = freighterPreviewRequested
+  ? createFreighterPreview(scene, materials, world, boat.root.position)
+  : null;
+document.body.dataset.freighterPreview = freighterPreview ? "1" : "0";
+// Scenery only: a client-side freighter anchored off the K14 lighthouse. No server entity, no collisions, no hits.
+const sceneryFreighter = !sideViewSandboxMode
+  ? createSceneryFreighter(scene, materials, world)
+  : null;
+document.body.dataset.sceneryFreighter = sceneryFreighter ? "1" : "0";
 document.body.dataset.flakDemo = scoutPlaneMode && scoutPlaneExperimentFlakDemo ? "1" : "0";
 document.body.dataset.flakDemoStaticBoats = String(flakDemoMotions.length);
 document.body.dataset.meshCount = String(scene.meshes.length);
@@ -1218,7 +1233,7 @@ function updateDebugOrbitCameraZoom(event) {
   if (debugCameraMode === "ship") {
     debugShipCameraZ = clamp(debugShipCameraZ + event.deltaY * 0.006, -5.2, 5.2);
   } else {
-    debugOrbitRadius = clamp(debugOrbitRadius + event.deltaY * 0.012, -32, 32);
+    debugOrbitRadius = clamp(debugOrbitRadius + event.deltaY * 0.012, -sideViewCameraMaxDistance, sideViewCameraMaxDistance);
   }
   updateSideViewCameraControls();
   updateSideViewCameraUrl();
@@ -1351,7 +1366,7 @@ let debugOrbitPointerId = null;
 let debugOrbitLastX = 0;
 let debugOrbitLastY = 0;
 let debugOrbitYaw = sideViewCameraYawDefault * Math.PI / 180;
-let debugOrbitPitch = 0.26;
+let debugOrbitPitch = clamp(Number(urlParams.get("viewPitch") ?? "0.26"), -0.08, 1.32);
 let debugOrbitRadius = sideViewCameraDistanceDefault;
 let debugOrbitTargetY = sideViewCameraHeightDefault;
 let debugOrbitFov = sideViewCameraFovDefault;
@@ -3091,7 +3106,9 @@ function getDebugOrbitCameraSetup() {
 
   const target = urlParams.get("viewFocus") === "flak" && boat.sternFlak
     ? boat.sternFlak.mount.getAbsolutePosition().clone()
-    : boat.root.position.add(new Vector3(0, debugOrbitTargetY, 0));
+    : freighterPreview
+      ? freighterPreview.orbitCenter(urlParams.get("viewFocus")).add(new Vector3(0, debugOrbitTargetY, 0))
+      : boat.root.position.add(new Vector3(0, debugOrbitTargetY, 0));
   const distanceMagnitude = Math.max(Math.abs(debugOrbitRadius), 0.05);
   const distanceDirection = Math.sign(debugOrbitRadius) || 1;
   const horizontalRadius = distanceDirection * distanceMagnitude * Math.cos(debugOrbitPitch);
@@ -3525,7 +3542,7 @@ function setupSideViewCameraTuner() {
       <button type="button" data-camera-mode="gunner">Flak-Sicht</button>
     </div>
     <label>Weite <output data-camera-output="fov"></output><input data-camera-control="fov" type="range" min="0.28" max="1.20" step="0.01"></label>
-    <label>Abstand <output data-camera-output="distance"></output><input data-camera-control="distance" type="range" min="-32" max="32" step="0.1"></label>
+    <label>Abstand <output data-camera-output="distance"></output><input data-camera-control="distance" type="range" min="${-sideViewCameraMaxDistance}" max="${sideViewCameraMaxDistance}" step="0.1"></label>
     <label>Blickhöhe <output data-camera-output="height"></output><input data-camera-control="height" type="range" min="-0.2" max="3.2" step="0.02"></label>
     <label>Seitlich <output data-camera-output="shipX"></output><input data-camera-control="shipX" type="range" min="-3.2" max="3.2" step="0.02"></label>
     <label>Vor/Zurück <output data-camera-output="shipZ"></output><input data-camera-control="shipZ" type="range" min="-5.2" max="5.2" step="0.02"></label>
@@ -3605,7 +3622,7 @@ function setupSideViewCameraTuner() {
 
   const refresh = () => {
     debugOrbitFov = clamp(Number(fovInput.value), 0.28, 1.2);
-    debugOrbitRadius = clamp(Number(distanceInput.value), -32, 32);
+    debugOrbitRadius = clamp(Number(distanceInput.value), -sideViewCameraMaxDistance, sideViewCameraMaxDistance);
     debugOrbitTargetY = clamp(Number(heightInput.value), -0.2, 3.2);
     debugShipCameraX = clamp(Number(shipXInput.value), -3.2, 3.2);
     debugShipCameraZ = clamp(Number(shipZInput.value), -5.2, 5.2);
@@ -9526,6 +9543,85 @@ function updateScoutPlaneFlakDemo(motions, now) {
   createFlakMuzzleFlash(flakSystem, shot.position, shot.direction, false);
   document.body.dataset.flakDemoFire = "ok";
   document.body.dataset.flakDemoBoats = String(flakMotions.length);
+}
+
+// Static freighter beside the sandbox torpedo boat, for judging size and paint.
+// freighterTeam picks its fleet paint (default: the torpedo boat's team).
+function createFreighterPreview(scene, materials, parent, playerPosition) {
+  const teamId = sanitizeTeamId(urlParams.get("freighterTeam")) || playerTeamId;
+  const teamMaterials = getShipTeamMaterials(materials, teamId);
+  const freighter = createFreighterModel(scene, {
+    name: "preview_freighter",
+    teamMaterials,
+    windowMaterial: getBridgeWindowMaterial(materials, teamMaterials),
+    scale: torpedoBoatVisualScale
+  });
+  freighter.root.parent = parent;
+  const requestedGap = urlParams.has("freighterGap") ? Number(urlParams.get("freighterGap")) : NaN;
+  const gap = Number.isFinite(requestedGap) ? requestedGap : 22;
+  freighter.root.position.set(playerPosition.x + gap, -FREIGHTER_WATERLINE_MODEL_Y * torpedoBoatVisualScale, playerPosition.z);
+  return {
+    root: freighter.root,
+    teamId,
+    // World-space centers: the world node may be offset from the player boat's frame.
+    orbitCenter(focus) {
+      const freighterAt = freighter.root.getAbsolutePosition();
+      if (focus === "freighter") return new Vector3(freighterAt.x, 0, freighterAt.z);
+      if (focus === "boat") return new Vector3(playerPosition.x, 0, playerPosition.z);
+      return new Vector3((playerPosition.x + freighterAt.x) / 2, 0, (playerPosition.z + freighterAt.z) / 2);
+    }
+  };
+}
+
+function createSceneryFreighter(scene, materials, parent) {
+  const lighthouses = chooseNavigationLighthouseLandmasses(blockedWaters, 3)
+    .map((zone, index) => getLighthousePosition(zone, index));
+  const anchor = lighthouses.find(position => formatMapSector(position) === "K14") ?? lighthouses[0];
+  if (!anchor) return null;
+  const halfLength = freighterLength() * torpedoBoatVisualScale / 2 + 8;
+  const clearance = freighterBeam() * torpedoBoatVisualScale + 10;
+  const isClear = (center, heading) => {
+    const forward = getForwardVector(heading);
+    const right = getRightVector(heading);
+    for (let along = -halfLength; along <= halfLength; along += 6) {
+      for (const side of [-clearance, 0, clearance]) {
+        const point = center.add(forward.scale(along)).add(right.scale(side));
+        if (getWaterSafety(point, blockedWaters).isBlocked) return false;
+      }
+    }
+    return true;
+  };
+  // Deterministic search, so every client puts it in the same place.
+  for (let distance = 50; distance <= 400; distance += 25) {
+    for (let step = 0; step < 16; step++) {
+      const angle = step * Math.PI / 8;
+      const center = new Vector3(anchor.x + Math.sin(angle) * distance, 0, anchor.z + Math.cos(angle) * distance);
+      const heading = angle + Math.PI / 2; // broadside to the lighthouse
+      if (!isClear(center, heading)) continue;
+      const teamMaterials = getShipTeamMaterials(materials, playerTeamId);
+      const freighter = createFreighterModel(scene, {
+        name: "scenery_freighter",
+        teamMaterials,
+        windowMaterial: getBridgeWindowMaterial(materials, teamMaterials),
+        scale: torpedoBoatVisualScale
+      });
+      freighter.root.parent = parent;
+      freighter.root.position.set(center.x, -FREIGHTER_WATERLINE_MODEL_Y * torpedoBoatVisualScale, center.z);
+      freighter.root.rotationQuaternion = Quaternion.FromEulerAngles(0, heading, 0);
+      freighter.root.computeWorldMatrix(true);
+      for (const mesh of freighter.meshes) {
+        mesh.isPickable = false;
+        mesh.computeWorldMatrix(true);
+        mesh.freezeWorldMatrix();
+      }
+      freighter.root.freezeWorldMatrix();
+      document.body.dataset.sceneryFreighterSector = formatMapSector(center);
+      document.body.dataset.sceneryFreighterLighthouseDistance = distance.toFixed(0);
+      document.body.dataset.sceneryFreighterAt = `${center.x.toFixed(0)},${center.z.toFixed(0)}`;
+      return freighter;
+    }
+  }
+  return null;
 }
 
 function createStaticFlakDemoFleet(scene, materials, parent, playerPosition, playerHeading) {
