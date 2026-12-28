@@ -2,6 +2,7 @@ import { readControllerProfiles, controllerActionsFor } from '../public/controll
 import { isSubmarineDetectionVisible } from "./submarineDetection.js";
 import { applyShipPaint, submarineFlakMaterials } from "./shipPaint.js";
 import { createFreighterModel, FREIGHTER_WATERLINE_MODEL_Y, freighterBeam, freighterLength } from "./freighterModel.js";
+import { createDestroyerModel, DESTROYER_WATERLINE_MODEL_Y, getDestroyerDeckY } from "./destroyerModel.js";
 import { createAudioRecovery } from "./audioRecovery.js";
 import { createUnderwaterShipSound } from "./underwaterShipSound.js";
 import underwaterPropellerUrl from "./assets/audio/underwater-propeller-loop.wav?url";
@@ -635,12 +636,14 @@ const selectedVehicleType = normalizeClientVehicleType(initialAssignedVehicle?.v
 const submarineSandboxRequested = selectedVehicleType === "submarine" || urlParams.get("model") === "submarine";
 // Visual study: a freighter beside the sandbox torpedo boat (sandbox=side-view&model=freighter).
 const freighterPreviewRequested = sideViewSandboxMode && urlParams.get("model") === "freighter";
-const sideViewCameraMaxDistance = freighterPreviewRequested ? 90 : 32;
+const destroyerPreviewRequested = sideViewSandboxMode && urlParams.get("model") === "destroyer";
+const shipPreviewRequested = freighterPreviewRequested || destroyerPreviewRequested;
+const sideViewCameraMaxDistance = shipPreviewRequested ? 90 : 32;
 const sideViewCameraFovDefault = clamp(Number(urlParams.get("viewFov") ?? "0.78"), 0.28, 1.2);
 const sideViewCameraDistanceDefault = clamp(Number(urlParams.get("viewDistance")
-  ?? (freighterPreviewRequested ? "46" : submarineSandboxRequested ? "19" : "11")), -sideViewCameraMaxDistance, sideViewCameraMaxDistance);
+  ?? (shipPreviewRequested ? "46" : submarineSandboxRequested ? "19" : "11")), -sideViewCameraMaxDistance, sideViewCameraMaxDistance);
 const sideViewCameraHeightDefault = clamp(Number(urlParams.get("viewHeight")
-  ?? (freighterPreviewRequested ? "2.2" : submarineSandboxRequested ? "1.45" : "0.72")), -0.2, 3.2);
+  ?? (shipPreviewRequested ? "2.2" : submarineSandboxRequested ? "1.45" : "0.72")), -0.2, 3.2);
 const sideViewCameraModeDefault = urlParams.get("viewMode") === "ship" ? "ship" : "orbit";
 const sideViewCameraXDefault = clamp(Number(urlParams.get("viewX") ?? "0"), -3.2, 3.2);
 const sideViewCameraZDefault = clamp(Number(urlParams.get("viewZ") ?? (submarineSandboxRequested ? "0" : "0.5")), -5.2, 5.2);
@@ -859,10 +862,12 @@ const enemyMotions = createEnemyFleet(
 const flakDemoMotions = scoutPlaneMode && scoutPlaneExperimentFlakDemo
   ? createStaticFlakDemoFleet(scene, materials, world, boat.root.position, heading)
   : [];
-const freighterPreview = freighterPreviewRequested
+const shipPreview = freighterPreviewRequested
   ? createFreighterPreview(scene, materials, world, boat.root.position)
-  : null;
-document.body.dataset.freighterPreview = freighterPreview ? "1" : "0";
+  : destroyerPreviewRequested
+    ? createDestroyerPreview(scene, materials, world, boat.root.position)
+    : null;
+document.body.dataset.shipPreview = shipPreview ? urlParams.get("model") : "";
 // Scenery only: a client-side freighter anchored off the K14 lighthouse. No server entity, no collisions, no hits.
 const sceneryFreighter = !sideViewSandboxMode
   ? createSceneryFreighter(scene, materials, world)
@@ -3104,10 +3109,20 @@ function getDebugOrbitCameraSetup() {
     return { position, target: position.add(lookDirection.scale(80)) };
   }
 
+  if (shipPreview?.bridgeEye && urlParams.get("viewFocus") === "bridge") {
+    // Look-out from the preview ship's bridge; yaw turns the view, pitch looks down.
+    const position = shipPreview.bridgeEye();
+    const lookDirection = new Vector3(
+      Math.sin(debugOrbitYaw) * Math.cos(debugOrbitPitch),
+      -Math.sin(debugOrbitPitch),
+      Math.cos(debugOrbitYaw) * Math.cos(debugOrbitPitch)
+    );
+    return { position, target: position.add(lookDirection.scale(80)) };
+  }
   const target = urlParams.get("viewFocus") === "flak" && boat.sternFlak
     ? boat.sternFlak.mount.getAbsolutePosition().clone()
-    : freighterPreview
-      ? freighterPreview.orbitCenter(urlParams.get("viewFocus")).add(new Vector3(0, debugOrbitTargetY, 0))
+    : shipPreview
+      ? shipPreview.orbitCenter(urlParams.get("viewFocus")).add(new Vector3(0, debugOrbitTargetY, 0))
       : boat.root.position.add(new Vector3(0, debugOrbitTargetY, 0));
   const distanceMagnitude = Math.max(Math.abs(debugOrbitRadius), 0.05);
   const distanceDirection = Math.sign(debugOrbitRadius) || 1;
@@ -9569,6 +9584,66 @@ function createFreighterPreview(scene, materials, parent, playerPosition) {
       if (focus === "freighter") return new Vector3(freighterAt.x, 0, freighterAt.z);
       if (focus === "boat") return new Vector3(playerPosition.x, 0, playerPosition.z);
       return new Vector3((playerPosition.x + freighterAt.x) / 2, 0, (playerPosition.z + freighterAt.z) / 2);
+    }
+  };
+}
+
+function createDestroyerPreview(scene, materials, parent, playerPosition) {
+  const teamId = sanitizeTeamId(urlParams.get("previewTeam")) || playerTeamId;
+  const teamMaterials = getPlayerShipTeamMaterials(materials, teamId);
+  const name = "preview_destroyer";
+  const destroyer = createDestroyerModel(scene, {
+    name,
+    teamMaterials,
+    windowMaterial: getBridgeWindowMaterial(materials, teamMaterials),
+    tubeOpeningMaterial: materials.tubeOpening,
+    scale: torpedoBoatVisualScale
+  });
+  const { root, anchors } = destroyer;
+  // The torpedo boat's own guns, unchanged in size, on the destroyer's decks and platforms.
+  const forwardCannon = createBowCannon(scene, materials, root, `${name}_fwd`, teamMaterials,
+    anchors.forwardCannon.z, true, { deckY: anchors.forwardCannon.deckY });
+  const forwardFlak = createSternFlak(scene, materials, root, `${name}_fwd`, teamMaterials,
+    anchors.forwardFlak.z, true, { deckY: anchors.forwardFlak.deckY, breechBlock: true });
+  forwardFlak.mount.rotation.y = 0;
+  const midFlak = createSternFlak(scene, materials, root, `${name}_mid`, teamMaterials,
+    anchors.midFlak.z, true, { deckY: anchors.midFlak.deckY, breechBlock: true });
+  midFlak.mount.rotation.y = 0;
+  const highFlak = createSternFlak(scene, materials, root, `${name}_high`, teamMaterials,
+    anchors.highFlak.z, true, { deckY: anchors.highFlak.deckY, breechBlock: true });
+  const aftCannon = createBowCannon(scene, materials, root, `${name}_aft`, teamMaterials,
+    anchors.aftCannon.z, true, { deckY: anchors.aftCannon.deckY });
+  aftCannon.mount.rotation.y = Math.PI;
+  // Stern racks plus two pairs of side throwers; the rack builder places them for the
+  // torpedo boat, so move them to the destroyer's stern and thrower stands.
+  const sternAndThrowers = createDepthChargeRacks(scene, root, name, getDestroyerDeckY, "combined", teamMaterials.hull);
+  const secondThrowers = createDepthChargeRacks(scene, root, `${name}_aft`, getDestroyerDeckY, "throwers", teamMaterials.hull);
+  sternAndThrowers.racks.slice(0, 2).forEach((rack) => { rack.root.position.z = anchors.sternRackZ; });
+  [sternAndThrowers.racks.slice(2), secondThrowers.racks].forEach((pair, index) => pair.forEach((rack) => {
+    rack.root.position.x = Math.sign(rack.root.position.x) * anchors.throwers[index].x;
+    rack.root.position.z = anchors.throwers[index].z;
+  }));
+  applyShipPaint(root);
+
+  root.parent = parent;
+  const requestedGap = urlParams.has("previewGap") ? Number(urlParams.get("previewGap")) : NaN;
+  const gap = Number.isFinite(requestedGap) ? requestedGap : 16;
+  root.position.set(playerPosition.x + gap, -DESTROYER_WATERLINE_MODEL_Y * torpedoBoatVisualScale, playerPosition.z);
+  return {
+    root,
+    teamId,
+    guns: { forwardCannon, forwardFlak, midFlak, highFlak, aftCannon },
+    bridgeEye() {
+      const eye = anchors.bridgeEye;
+      return Vector3.TransformCoordinates(new Vector3(eye.x, eye.y, eye.z), root.computeWorldMatrix(true));
+    },
+    orbitCenter(focus) {
+      const at = root.getAbsolutePosition();
+      if (focus === "destroyer") return new Vector3(at.x, 0, at.z);
+      const gun = { fwdFlak: forwardFlak, midFlak, highFlak, fwdCannon: forwardCannon, aftCannon }[focus];
+      if (gun) return gun.mount.getAbsolutePosition().clone().subtract(new Vector3(0, debugOrbitTargetY, 0));
+      if (focus === "boat") return new Vector3(playerPosition.x, 0, playerPosition.z);
+      return new Vector3((playerPosition.x + at.x) / 2, 0, (playerPosition.z + at.z) / 2);
     }
   };
 }
@@ -17479,14 +17554,14 @@ function reverseTriangleWinding(indices) {
   return reversed;
 }
 
-function createBowCannon(scene, materials, parent, name, teamMaterials, bowZ = 2.35, isPlayer = false) {
+function createBowCannon(scene, materials, parent, name, teamMaterials, bowZ = 2.35, isPlayer = false, options = {}) {
   const deckMaterial = teamMaterials.deck;
   const turretMaterial = teamMaterials.cabin ?? teamMaterials.hull;
   const metalMaterial = teamMaterials.funnel ?? materials.funnel;
   const scale = isPlayer ? 0.648 : 0.78;
   const cannonScale = scale * 1.045;
   const platformHeight = 0.075 * cannonScale;
-  const platformY = getTorpedoBoatDeckY(bowZ) + platformHeight * 0.5 + 0.002;
+  const platformY = (options.deckY ?? getTorpedoBoatDeckY(bowZ)) + platformHeight * 0.5 + 0.002;
   const turretBaseHeight = 0.234 * cannonScale;
 
   const platform = MeshBuilder.CreateCylinder(`${name}_cannon_platform`, {
@@ -17716,6 +17791,20 @@ function createSternFlak(scene, materials, parent, name, teamMaterials, sternZ =
   barrel.position.z = barrelCenterZ;
   barrel.rotation.x = Math.PI / 2;
   barrel.material = metalMaterial;
+
+  if (options.breechBlock) {
+    // Seen from above (a bridge behind the mount looks into the shield slot) the trimmed
+    // barrel would end bare at the cradle; a plain breech closes it off.
+    const breechDepth = 0.17 * scale;
+    const breech = MeshBuilder.CreateBox(`${name}_flak_breech`, {
+      width: 0.07 * scale,
+      height: 0.075 * scale,
+      depth: breechDepth
+    }, scene);
+    breech.parent = elevationRoot;
+    breech.position.z = barrelCenterZ - barrelHalfLength - breechDepth * 0.5 + 0.02 * scale;
+    breech.material = metalMaterial;
+  }
 
   const muzzle = MeshBuilder.CreateCylinder(`${name}_flak_muzzle`, {
     diameter: 0.048 * scale,
