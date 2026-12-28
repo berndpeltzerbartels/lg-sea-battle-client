@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { WeaponHeadingHold, WeaponShotEvents } from "../src/weaponPresentation.js";
+import { WeaponHeadingHold, WeaponShotEvents, remoteShotFlight } from "../src/weaponPresentation.js";
 
 test("alignment disables heading hold until that weapon is manually moved", () => {
   const hold = new WeaponHeadingHold();
@@ -57,4 +57,20 @@ test("heading hold starts inactive and requires aiming again after leaving a wea
     hold.manual(weapon);
     assert.equal(hold.follows(weapon), true);
   }
+});
+
+test('a teammate shell flies on the server curve: ballistic, then straight on under water', () => {
+  const shot = { x: 10, y: 3, z: -5, vx: 20, vy: 50, vz: 40 };
+  const air = remoteShotFlight(shot, 2, 9);
+  assert.deepEqual(air, { x: 50, y: 3 + 100 - 18, z: 75, vx: 20, vy: 50 - 18, vz: 40 });
+
+  // Server FlakProjectile: water entry at the positive root, then entry velocity unchanged.
+  const falling = { x: 0, y: 0.1, z: 30, vx: 0, vy: -100, vz: 100 };
+  const entry = (-100 + Math.sqrt(100 * 100 + 2 * 9 * 0.1)) / 9;
+  const under = remoteShotFlight(falling, 0.3, 9);
+  const entryVy = -100 - 9 * entry;
+  assert.equal(under.x, 0);
+  assert.ok(Math.abs(under.z - (30 + 100 * 0.3)) < 1e-9);
+  assert.ok(Math.abs(under.y - entryVy * (0.3 - entry)) < 1e-9);
+  assert.ok(Math.abs(under.vy - entryVy) < 1e-12, 'no gravity under water');
 });

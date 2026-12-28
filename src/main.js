@@ -69,7 +69,7 @@ import { updateProjectileScreenVisibility } from "./projectileScreenVisibility.j
 import { createProjectilePerformance } from "./projectilePerformance.js";
 import { collectScenePerformanceContext } from "./scenePerformanceContext.js";
 import { acquireProjectileVisual, releaseProjectileVisual, advanceProjectileSamples } from "./projectileVisualPool.js";
-import { WeaponHeadingHold, WeaponShotEvents } from "./weaponPresentation.js";
+import { WeaponHeadingHold, WeaponShotEvents, remoteShotFlight } from "./weaponPresentation.js";
 import { drawRadarWeaponLines } from "./radarWeaponLines.js";
 import { createFlakShield } from "./flakShield.js";
 import { usesUnderwaterRadar, shipVisibleAtRadarDepth, torpedoVisibleAtRadarDepth, torpedoTargetAtDepth } from "./radarDepthVisibility.js";
@@ -7474,13 +7474,14 @@ function applyServerGameSnapshot(snapshot) {
     snapshotClientTime
   );
   const muzzleEffectsStarted = performanceLoggingEnabled ? performance.now() : 0;
-  weaponShotEvents.consume(snapshot.sessionId, snapshot.weaponShots ?? [], playerId, createRemoteMuzzleEffectForProjectile);
+  weaponShotEvents.consume(snapshot.sessionId, snapshot.weaponShots ?? [], playerId, handleRemoteWeaponShot);
   const projectileSyncStarted = performanceLoggingEnabled ? performance.now() : 0;
   if (performanceLoggingEnabled) projectilePerformance.record("muzzleEffectsBatchCpuMs", projectileSyncStarted - muzzleEffectsStarted);
-  syncServerFlakProjectiles(
-    Array.isArray(snapshot.flakProjectiles) ? snapshot.flakProjectiles : [],
-    snapshotClientTime
-  );
+  // The server no longer sends flight positions (shots fly from weaponShots). A server that
+  // still sends them only corrects the flights here; an empty list must not end them.
+  if (Array.isArray(snapshot.flakProjectiles) && snapshot.flakProjectiles.length > 0) {
+    syncServerFlakProjectiles(snapshot.flakProjectiles, snapshotClientTime);
+  }
   if (performanceLoggingEnabled) projectilePerformance.record("projectileSyncCpuMs", performance.now() - projectileSyncStarted);
   syncServerFlakImpacts(Array.isArray(snapshot.flakImpacts) ? snapshot.flakImpacts : []);
   syncServerProjectileHitEffects(Array.isArray(snapshot.flakHits) ? snapshot.flakHits : [], ownShip);
@@ -7514,6 +7515,8 @@ function syncServerFlakImpacts(impacts) {
     const key = `${impact.id}:${impact.reason}:${impact.t}`;
     if (flakSystem.impactEffectIds.has(key)) return;
     flakSystem.impactEffectIds.add(key);
+    // On the server a shell ends on everything but entering the water.
+    if (impact.reason !== "water-hit") endRemoteShot(impact.id);
     if (impact.reason === "ship-critical-hit") {
       const cannonImpact = isCannonServerProjectile(impact.id);
       notifyOwnWeaponImpact(impact, cannonImpact ? "Kanone" : "Flak", cannonImpact ? "cannon" : "flak");
@@ -7548,6 +7551,7 @@ function syncServerProjectileHitEffects(hits, ownShip = null) {
   const ownShipId = ownShip?.id ?? playerServerShipId ?? pendingPlayerServerShip?.id;
   hits.forEach((hit) => {
     if (!hit?.id || flakSystem.hitEffectIds.has(hit.id)) return;
+    endRemoteShot(hit.id);
     if (scoutPlaneMode && ownShipId && hit.targetShipId === ownShipId) return;
     flakSystem.hitEffectIds.add(hit.id);
     if (flakSystem.hitEffectIds.size > 80) {
@@ -13380,7 +13384,8 @@ function updateFlakSystem(system, dt, now) {
     }
 
     projectile.previousPosition.copyFrom(projectile.position);
-    projectile.velocity.y -= flakProjectileGravity * dt;
+    // A teammate's shell keeps its entry velocity under water, like the server's.
+    if (!(projectile.remoteShot && projectile.position.y <= 0)) projectile.velocity.y -= flakProjectileGravity * dt;
     projectile.position.x += projectile.velocity.x * dt;
     projectile.position.y += projectile.velocity.y * dt;
     projectile.position.z += projectile.velocity.z * dt;
@@ -14298,6 +14303,10 @@ function disposeAirHitEffect(effect) {
 function disposeFlakProjectile(projectile) {
   if (projectile.disposed) return;
   projectile.disposed = true;
+  if (projectile.remoteShot) {
+    projectile.remoteShot.system.serverVisuals.delete(projectile.remoteShot.key);
+    if (remoteShotsById.get(projectile.serverId) === projectile) remoteShotsById.delete(projectile.serverId);
+  }
   releaseWeaponLight(projectile.light);
   projectile.light = null;
   if (projectile.pooledVisual) {
@@ -14383,6 +14392,39 @@ function emphasizeServerCannonProjectile(visual, materials) {
     visual.light.intensity = 2.6;
     visual.light.range = 58;
   }
+}
+
+// Shells of other players, by server projectile id, so an impact or hit ends its shell directly.
+const remoteShotsById = new Map();
+
+// A shot reaches the browser once (weaponShots): it gets its muzzle effect and its shell, which
+// flies here on the server's ballistic curve until its impact, its hit or its lifetime ends it.
+function handleRemoteWeaponShot(shot) {
+  createRemoteShot(shot);
+  createRemoteMuzzleEffectForProjectile(shot);
+}
+
+function createRemoteShot(shot) {
+  if (!shot?.id || !Number.isFinite(shot.firedAt)) return null;
+  const cannon = isCannonServerProjectile(shot.id);
+  const system = cannon ? cannonSystem : flakSystem;
+  const key = getServerProjectileVisualId(shot);
+  if (system.serverVisuals.has(key)) return system.serverVisuals.get(key);
+  const lifetime = cannon ? cannonProjectileLifetime : flakProjectileLifetime;
+  const age = Number.isFinite(lastServerSnapshotTime) ? Math.max(0, lastServerSnapshotTime - shot.firedAt) : 0;
+  if (age >= lifetime) return null;
+  const flight = remoteShotFlight(shot, age, cannon ? cannonProjectileGravity : flakProjectileGravity);
+  const visual = createServerFlakProjectile(system, { ...shot, ...flight }, time, key);
+  visual.age = age;
+  visual.lifetime = lifetime;
+  visual.remoteShot = { system, key };
+  remoteShotsById.set(shot.id, visual);
+  return visual;
+}
+
+function endRemoteShot(id) {
+  const visual = remoteShotsById.get(id);
+  if (visual) disposeFlakProjectile(visual);
 }
 
 function createRemoteMuzzleEffectForProjectile(snapshot) {
