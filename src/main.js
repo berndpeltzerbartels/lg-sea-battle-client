@@ -48,7 +48,7 @@ import { createFlakSound } from "./flakSound.js";
 import flakSoundUrl from "./assets/audio/flak-burst-loop.wav?url";
 import flakEndingUrl from "./assets/audio/flak-ending.wav?url";
 import surfaceDieselUrl from "./assets/audio/surface-diesel-loop.wav?url";
-import submarineMotorUrl from "./assets/audio/submarine-electric-motor-soft-trial.wav?url";
+import submarineMotorUrl from "./assets/audio/submarine-electric-motor-distant.wav?url";
 import { createEngineSound } from "./engineSound.js";
 import submarineFanUrl from "./assets/audio/submarine-fan-loop.wav?url";
 import { Engine } from "@babylonjs/core/Engines/engine";
@@ -3876,13 +3876,17 @@ function updateEngineAudio(force = false) {
     grounded = getShipMovementWaterSafety(probe, heading, orderSpeed, blockedWaters).isBlocked;
   }
   document.body.dataset.engineGrounded = String(grounded);
+  const atOrBelowPeriscopeDepth = submarineMode && Math.abs(playerSubmarineDepthOffset) >= 1.52;
+  const atPeriscopeDepth = atOrBelowPeriscopeDepth
+    && Math.abs(playerSubmarineDepthOffset) <= Math.abs(submarineDepthOffsets.periscope) + .05;
   engineSound.update({
     grounded,
     surfaceGainScale: (torpedoInterior ? (cannonViewActive ? 0.5 : 0.7) : 1) * stationSoundGain,
     interiorFanGain: (torpedoInterior ? (cannonViewActive ? 0.3 : 0.5) : 0) * stationSoundGain,
     depth: Math.abs(playerSubmarineDepthOffset),
-    underwaterGainScale: submarineMode && Math.abs(playerSubmarineDepthOffset) >= 1.52
-      && Math.abs(playerSubmarineDepthOffset) <= Math.abs(submarineDepthOffsets.periscope) + .05 ? 1.25 : 1,
+    underwaterGainScale: atPeriscopeDepth ? 1.25 : 1,
+    // The ventilation is a constant interior sound: once at periscope depth it keeps that level deeper down.
+    fanGainScale: atOrBelowPeriscopeDepth ? 1.25 * Math.SQRT2 * 10 ** (2 / 20) : 1,
     submarine: submarineMode,
     deepSubmerged: submarineMode && Math.abs(playerSubmarineDepthOffset) > Math.abs(submarineDepthOffsets.periscope) + 0.05,
     surfacePower: orderSpeed < 0

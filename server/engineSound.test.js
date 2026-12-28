@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createEngineSound, engineMix } from '../src/engineSound.js';
 
 test('full electric power raises pitch; reduced and reverse power stay lower', () => {
-  assert.equal(engineMix({ depth: 6, power: 1 }).rate, 1.2);
+  assert.equal(engineMix({ depth: 6, power: 1 }).rate, 1);
+  assert.equal(engineMix({ depth: 6, power: 0 }).rate, .81);
   const half = engineMix({ depth: 6, power: 0.5 });
   assert.ok(half.rate < 1 && half.gain > 0);
   assert.deepEqual(half, engineMix({ depth: 6, power: -0.5 }));
@@ -119,6 +120,14 @@ test('one continuous diesel loop idles at the former one-third pitch and rises w
   assert.ok(deep.surfaceGain < 1e-9);
   assert.equal(deep.underwaterGain, 0);
   assert.equal(deep.fanGain, .65);
+});
+
+test('fan keeps its level when diving below periscope depth', () => {
+  const fanGainScale = 1.25 * Math.SQRT2 * 10 ** (2 / 20);
+  const periscope = engineMix({ depth: 1.6, power: 0, underwaterGainScale: 1.25, fanGainScale });
+  const deep = engineMix({ depth: 6, power: 0, deepSubmerged: true, fanGainScale });
+  assert.equal(deep.fanGain, periscope.fanGain);
+  assert.equal(engineMix({ depth: 6, power: 0, underwaterGainScale: 1.25 }).fanGain, .65);
 });
 
 test('grounded diesel strains only while propulsion is commanded at the surface', () => {

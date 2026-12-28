@@ -351,3 +351,7 @@ limit and shared limiter remain, with one source and existing filter per event.
 `submarine-electric-motor-soft-trial.wav`: synthesized soft/deep variant A, mono 48 kHz PCM16, 8-second loop with 0.5-second circular crossfade. Motor/fan balance matches the quieter (-6 dB motor) preview at full speed. Contains only the motor; the unchanged fan remains on its independent channel. No flow/water layer. Existing runtime speed, depth and Stop behavior retained. The previous motor recording remains available as submarine-electric-motor-loop.wav.
 
 Accepted adjustment: motor sample reduced a further 3 dB; motor playback rate now adds 0.2 * load³, giving 1.2x pitch at Full with little change at low load. Fan and surface diesel rates unchanged.
+
+# Periscope motor C
+
+`submarine-electric-motor-distant.wav` is the motor-only loop derived from variant A with broadened harmonics. Playback ranges from 0.81x to 1x. The independent fan stays at original pitch and gains approximately 5 dB at periscope depth. At full power the motor is 10 dB below the fan (RMS).
