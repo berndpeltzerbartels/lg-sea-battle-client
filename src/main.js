@@ -15013,6 +15013,9 @@ function applyServerTorpedoSnapshot(visual, snapshot, snapshotReceivedAt = time)
   }
 }
 
+// Height over which a climbing torpedo levels out in the picture.
+const TORPEDO_LEVEL_OUT_HEIGHT = 3.5;
+
 function updateServerTorpedoVisuals(system, dt, now) {
   system.serverVisuals.forEach((visual) => {
     const forward = visual.forward;
@@ -15028,12 +15031,26 @@ function updateServerTorpedoVisuals(system, dt, now) {
       visual.root.position.x += (projected.x - visual.root.position.x) * Math.min(1, dt * 10);
       visual.root.position.z += (projected.z - visual.root.position.z) * Math.min(1, dt * 10);
       // A periscope-depth torpedo from a deep boat climbs until it levels out at its run depth.
+      // The server climbs in a straight line; only the picture rounds off the last metres
+      // (a cubic that meets the run depth level), so the nose comes up smoothly without a kink.
       const climb = visual.verticalSpeed > 0 ? visual.verticalSpeed : 0;
-      visual.root.position.y = climb
-        ? Math.min(torpedoDeepRunY(submarineVisualScale), visual.serverPosition.y + climb * snapshotAge)
-        : visual.serverPosition.y;
-      const climbing = climb && visual.root.position.y < torpedoDeepRunY(submarineVisualScale) - .01;
-      visual.root.rotationQuaternion = Quaternion.FromEulerAngles(climbing ? -Math.atan2(climb, visual.speed || 1) : 0, visual.heading, 0);
+      let climbSlope = 0;
+      if (climb) {
+        const runY = torpedoDeepRunY(submarineVisualScale);
+        const remaining = Math.max(0, runY - (visual.serverPosition.y + climb * snapshotAge));
+        if (remaining >= TORPEDO_LEVEL_OUT_HEIGHT) {
+          visual.root.position.y = runY - remaining;
+          climbSlope = 1;
+        } else {
+          const ratio = remaining / TORPEDO_LEVEL_OUT_HEIGHT;
+          visual.root.position.y = runY - TORPEDO_LEVEL_OUT_HEIGHT * ratio * ratio * (2 - ratio);
+          climbSlope = ratio * (4 - 3 * ratio);
+        }
+      } else {
+        visual.root.position.y = visual.serverPosition.y;
+      }
+      visual.root.rotationQuaternion = Quaternion.FromEulerAngles(
+        climbSlope ? -Math.atan2(climb * climbSlope, visual.speed || 1) : 0, visual.heading, 0);
       visual.body?.setEnabled(true);
       visual.nose?.setEnabled(true);
       if (visual.propeller) visual.propeller.rotation.z = now * 45;
