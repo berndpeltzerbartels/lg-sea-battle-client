@@ -1,5 +1,5 @@
 import { readControllerProfiles, controllerActionsFor } from '../public/controller-bindings.js';
-import { isSubmarineDetectionVisible } from "./submarineDetection.js";
+import { isSubmarineDetectionVisible, submarineDetectionFlashRemaining } from "./submarineDetection.js";
 import { applyShipPaint, submarineFlakMaterials } from "./shipPaint.js";
 import { createFreighterModel, FREIGHTER_WATERLINE_MODEL_Y, freighterHullSections } from "./freighterModel.js";
 import { createDestroyerModel, DESTROYER_WATERLINE_MODEL_Y, destroyerHullSections, getDestroyerDeckY } from "./destroyerModel.js";
@@ -7292,12 +7292,18 @@ async function requestPlayerBombDrop() {
 }
 
 let submarineDetectionTimer;
+let submarineDetectionFlashTimer;
 function updateSubmarineDetection(snapshot, ship) {
   const indicator = document.getElementById("submarineDetectionEye");
   clearTimeout(submarineDetectionTimer);
+  clearTimeout(submarineDetectionFlashTimer);
   if (!indicator) return;
   const detection = snapshot.submarineDetections?.[ship?.id];
   indicator.hidden = !isSubmarineDetectionVisible(detection, ship, snapshot.t);
+  // Brighter while the hunters have just learned the position again; it fades back on its own.
+  const flash = indicator.hidden ? 0 : submarineDetectionFlashRemaining(detection, snapshot.t);
+  indicator.classList.toggle("is-fresh", flash > 0);
+  if (flash > 0) submarineDetectionFlashTimer = setTimeout(() => indicator.classList.remove("is-fresh"), flash * 1000);
   if (!indicator.hidden) submarineDetectionTimer = setTimeout(() => { indicator.hidden = true; },
     Math.max(0, detection.until - snapshot.t) * 1000);
 }

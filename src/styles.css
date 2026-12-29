@@ -5443,6 +5443,14 @@ body.debug-map-expanded .nav-instrument-map {
   width: 24px;
   height: 24px;
   color: #e8c75b;
+  transition: color .9s ease-out, filter .9s ease-out, transform .9s ease-out;
+}
+/* The hunters have just learned the position again (first report or sonar contact). */
+.submarine-detection-eye.is-fresh {
+  color: #fff6c4;
+  filter: drop-shadow(0 0 4px #ffd84a) drop-shadow(0 0 9px rgba(255, 216, 74, .75));
+  transform: scale(1.18);
+  transition-duration: .12s;
 }
 body[data-player-vehicle="submarine"] .submarine-detection-eye:not([hidden]) {
   display: block;

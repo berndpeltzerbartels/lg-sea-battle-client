@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isSubmarineDetectionVisible as visible } from '../src/submarineDetection.js';
+import { isSubmarineDetectionVisible as visible, submarineDetectionFlashRemaining as flash } from '../src/submarineDetection.js';
 const ship = { vehicleType: 'submarine', state: 'active', depthState: 'periscope', lifeId: 4 };
 const report = { lifeId: 4, until: 60 };
 test('hunt remains visible until its deadline and clears on expiry, including missing reports', () => {
@@ -19,4 +19,13 @@ test('hunt remains visible at every depth and a renewal extends its deadline', (
     assert.equal(visible(report, { ...ship, depthState }, 30), true);
   assert.equal(visible({ ...report, until: 90 }, ship, 70), true);
   assert.equal(visible(report, ship, 70), false);
+});
+
+test('eye flashes briefly whenever the hunters learn the position again', () => {
+  assert.equal(flash({ ...report, foundAt: 10 }, 10), 1.5);
+  assert.equal(flash({ ...report, foundAt: 10 }, 11), .5);
+  assert.equal(flash({ ...report, foundAt: 10 }, 11.5), 0);
+  assert.equal(flash({ ...report, foundAt: 10 }, 9), 0, 'a report from the future does not flash');
+  assert.equal(flash(report, 10), 0, 'older servers without foundAt never flash');
+  assert.equal(flash(undefined, 10), 0);
 });
