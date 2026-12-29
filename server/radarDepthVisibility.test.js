@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { usesUnderwaterRadar, shipVisibleAtRadarDepth, torpedoVisibleAtRadarDepth, torpedoTargetAtDepth } from '../src/radarDepthVisibility.js';
+import { usesUnderwaterRadar, shipVisibleAtRadarDepth, torpedoVisibleAtRadarDepth, torpedoTargetAtDepth, torpedoDeepRunY, isTorpedoPass } from '../src/radarDepthVisibility.js';
 
 test('torpedo hit indication follows actual launch and target depth, not radar visibility', () => {
   const scale = 3;
@@ -26,12 +26,12 @@ test('underwater radar sees all ships but no aircraft; surface radar hides subme
   }
 });
 
-test('underwater radar sees running torpedoes at both depths; surface radar hides deep torpedoes', () => {
+test('surface radar shows flat and deep-set torpedoes, hides those of a submerged submarine', () => {
   for (const underwater of [false, true]) {
-    for (const y of [.05, -9]) {
+    for (const y of [.05, torpedoDeepRunY(3), -9]) {
       for (const state of ['running', 'airborne', 'hit', 'expired']) {
-        assert.equal(torpedoVisibleAtRadarDepth(underwater, { y, state }),
-          state === 'running' && (underwater || y >= -1));
+        assert.equal(torpedoVisibleAtRadarDepth(underwater, { y, state }, 3),
+          state === 'running' && (underwater || y > -9));
       }
     }
     assert.equal(torpedoVisibleAtRadarDepth(underwater, null), false);
@@ -46,4 +46,14 @@ test('radar remains restricted between deep and periscope depth', () => {
     assert.equal(usesUnderwaterRadar(true, actual, -1.6), false);
   }
   assert.equal(usesUnderwaterRadar(false, -6.16, -1.6), false);
+});
+
+test('a deep-set torpedo targets a submarine at periscope depth and no surface ship', () => {
+  const scale = 3, deep = torpedoDeepRunY(scale);
+  assert.equal(torpedoTargetAtDepth(deep, { vehicleType: 'submarine', depthState: 'periscope', y: -1.86 * scale }, scale), true);
+  for (const vehicleType of ['torpedo-boat', 'destroyer'])
+    assert.equal(torpedoTargetAtDepth(deep, { vehicleType, depthState: 'surface', y: 0 }, scale), false);
+  assert.equal(torpedoTargetAtDepth(deep, { vehicleType: 'submarine', depthState: 'surface', y: -.78 }, scale), false);
+  assert.equal(isTorpedoPass({ reason: 'passed-under' }), true);
+  assert.equal(isTorpedoPass({ reason: 'ship-hit' }), false);
 });

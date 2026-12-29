@@ -1371,6 +1371,37 @@ body[data-player-vehicle="submarine"] .align-weapons-group {
 .align-weapons-group:has(#depthChargeButton:not([hidden])) > span { display: none; }
 #depthChargeButton:not([hidden]) { grid-column: 1 / -1; }
 .align-weapons-button:disabled { opacity: .45; cursor: default; }
+#torpedoRunDepthButton:not([hidden]) { grid-column: 1 / -1; }
+/* With depth charges both share one row, so the panel needs no extra height. */
+.align-weapons-group:has(#depthChargeButton:not([hidden])):has(#torpedoRunDepthButton:not([hidden])) #depthChargeButton,
+.align-weapons-group:has(#depthChargeButton:not([hidden])) #torpedoRunDepthButton:not([hidden]) { grid-column: auto; }
+#torpedoRunDepthButton b { color: rgb(255 239 164 / 95%); }
+#torpedoRunDepthButton[data-run-depth="deep"] { border-color: rgb(255 239 164 / 55%); }
+
+.torpedo-scope-run-depth {
+  position: absolute;
+  left: 50%;
+  top: 11%;
+  transform: translateX(-50%);
+  color: var(--periscope-ink-soft);
+  font: 800 10px/1 Inter, Arial, sans-serif;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.torpedo-scope-run-depth strong { margin-left: 6px; color: var(--periscope-ink-strong); }
+.torpedo-scope-run-depth kbd {
+  display: inline-grid;
+  min-width: 16px;
+  height: 13px;
+  place-items: center;
+  margin-left: 6px;
+  padding: 0 3px;
+  border: 1px solid var(--periscope-ink-soft);
+  border-radius: 4px;
+  background: var(--periscope-key-fill);
+  font: inherit;
+}
 
 .role-hotkeys { display: none; }
 @media (min-width: 0px) {

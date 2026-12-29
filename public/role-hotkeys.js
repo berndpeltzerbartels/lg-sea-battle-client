@@ -8,6 +8,7 @@ export function roleHotkeys({ role, members = [], playerId, depthChargesReady = 
       keys.push(['↑ ↓', 'Fahrt'], ['← →', observationScope ? 'Blickrichtung' : 'Ruder']);
       if (depth === 'surface' || depth === 'submerged' || torpedoScope)
         keys.push(['Leertaste', observationScope ? 'Torpedo voraus' : 'Torpedo']);
+      if (depth !== 'submerged') keys.push(['X', 'Lauftiefe flach / tief']);
       if (periscopeAvailable) keys.push(['1', 'Sehrohr voraus'], ['2', '360°-Sehrohr'], ['3', 'Boot auf Peilung']);
       if (torpedoScope || observationScope) keys.push(['Z', 'Vergrößerung']);
     }
@@ -23,7 +24,7 @@ export function roleHotkeys({ role, members = [], playerId, depthChargesReady = 
     if (station !== role && free(station)) keys.push([key, label]);
   }
   if (role === 'bridge') {
-    keys.push(['↑ ↓', 'Fahrt'], ['← →', 'Ruder'], ['Leertaste', 'Torpedo'], ['T', 'Torpedo-Präzision']);
+    keys.push(['↑ ↓', 'Fahrt'], ['← →', 'Ruder'], ['Leertaste', 'Torpedo'], ['X', 'Lauftiefe flach / tief'], ['T', 'Torpedo-Präzision']);
     if (torpedoScope) keys.push(['Z', 'Vergrößerung']);
     if (['flak', 'cannon', 'lookout'].some(free)) keys.push(['A', 'Geschütze ausrichten'], ['⇧A', 'Flugabwehr']);
   } else {
