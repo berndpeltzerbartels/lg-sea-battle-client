@@ -150,7 +150,7 @@ export function createGamepadInput({ getGamepads, direction, fire, cycleStation,
         setThrottleHold(true);
         throttleUnlockReady = Math.abs(vertical) <= .18;
       }
-      for (const command of ['zoom', 'depth-charge', 'align', 'help', 'ascend', 'dive', 'forward-scope', 'observation-scope']) {
+      for (const command of ['zoom', 'depth-charge', 'align', 'help', 'ascend', 'dive', 'forward-scope', 'observation-scope', 'periscope-torpedo']) {
         if (rising(command)) action(command);
       }
       buttons = Object.fromEntries(CONTROLLER_ACTIONS.map(name => [name, pressed(name)]));

@@ -13,7 +13,7 @@ export function gamepadHotkeys(keys, controllerName = '', profile = null) {
       const actions = { '↑ ↓': label === 'Fahrt' ? ['directY', 'up', 'down'] : ['aimY', 'aimUp', 'aimDown'], '← →': label === 'Ruder' ? ['directX', 'left', 'right'] : ['aimX', 'aimLeft', 'aimRight'],
         '↑ ↓ ← →': ['aimX', 'aimY', 'aimLeft', 'aimRight', 'aimUp', 'aimDown'], Leertaste: ['fire'],
         Z: ['zoom'], W: ['depth-charge'], A: ['align'], '3': ['align'], '⇧↑': ['ascend'], '⇧↓': ['dive'],
-        '1': ['forward-scope'], '2': ['observation-scope'] }[key] ?? [];
+        '1': ['forward-scope'], '2': ['observation-scope'], '⇧ Leertaste': ['periscope-torpedo'] }[key] ?? [];
       for (const action of actions) add(action, label);
     }
     if (keys.some(([key, label]) => key === '↑ ↓' && label === 'Fahrt')) add('throttleHold', 'Gas festhalten');
@@ -34,7 +34,7 @@ export function gamepadHotkeys(keys, controllerName = '', profile = null) {
     if (key === 'A' && keys.some(([key]) => key === '3')) continue;
     const mapped = { '↑ ↓': 'Stick ↑ / ↓', '← →': 'Stick ← / →', '↑ ↓ ← →': 'Linker Stick · auch diagonal',
       Leertaste: 'R2', Z: 'L2', W: '□', A: '○', '⇧↑': 'Steuerkreuz ↑', '⇧↓': 'Steuerkreuz ↓',
-      '1': 'Steuerkreuz ←', '2': 'Steuerkreuz →', '3': '○' }[key];
+      '1': 'Steuerkreuz ←', '2': 'Steuerkreuz →', '3': '○', '⇧ Leertaste': 'R3' }[key];
     if (mapped) hints.push([mapped, label === 'Fahrt' ? 'Fahrt nach Ausschlag · ohne Feststellung: loslassen = Stop'
       : label === 'Ruder' ? 'Ruder nach Ausschlag · loslassen: mittschiffs' : label]);
   }
