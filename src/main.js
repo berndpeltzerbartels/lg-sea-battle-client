@@ -72,7 +72,7 @@ import { acquireProjectileVisual, releaseProjectileVisual, advanceProjectileSamp
 import { WeaponHeadingHold, WeaponShotEvents, remoteShotFlight } from "./weaponPresentation.js";
 import { drawRadarWeaponLines } from "./radarWeaponLines.js";
 import { createFlakShield } from "./flakShield.js";
-import { usesUnderwaterRadar, shipVisibleAtRadarDepth, torpedoVisibleAtRadarDepth, torpedoTargetAtDepth, torpedoDeepRunY, isTorpedoPass } from "./radarDepthVisibility.js";
+import { usesUnderwaterRadar, shipVisibleAtRadarDepth, torpedoVisibleAtRadarDepth, torpedoTargetAtDepth } from "./radarDepthVisibility.js";
 import "./crew.css";
 import { Scene } from "@babylonjs/core/scene";
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
@@ -952,11 +952,6 @@ function handleGameKeyDown(event) {
     event.preventDefault();
     return;
   }
-  if (playerActive && !scoutPlaneMode && event.code === "KeyX" && !event.shiftKey && !event.repeat) {
-    toggleTorpedoRunDepth();
-    event.preventDefault();
-    return;
-  }
   if (playerActive && submarineMode && event.shiftKey && isInputKey(event, "up") && !event.repeat) {
     stepPlayerSubmarineDepthState("up");
     event.preventDefault();
@@ -1580,7 +1575,6 @@ setupFlakViewControl(flakViewButton);
 setupCannonViewControl(cannonViewButton);
 setupAlignWeaponsControl(alignWeaponsButton);
 document.getElementById("depthChargeButton")?.addEventListener("click", () => { void dropDepthCharges(); focusGameCanvas(); });
-document.getElementById("torpedoRunDepthButton")?.addEventListener("click", () => { toggleTorpedoRunDepth(); focusGameCanvas(); });
 document.getElementById("lookoutDepthChargeButton")?.addEventListener("click", () => { void dropDepthCharges(); focusGameCanvas(); });
 window.addEventListener("pointerdown", unlockGameAudio);
 window.addEventListener("keydown", unlockGameAudio);
@@ -1820,7 +1814,6 @@ scene.onBeforeRenderObservable.add(() => {
     if (!animator.active) activeDepthChargeAnimators.delete(animator);
   }
   updateDepthChargeButton();
-  updateTorpedoRunDepthDisplay();
   time += dt;
   recordPerformanceFrame(rawFrameSeconds, dt);
   const playerActive = playerDamageState === "active";
@@ -2373,7 +2366,7 @@ function gamepadAction(action) {
   const shortcuts = { zoom: ["KeyZ", "z"], "depth-charge": ["KeyW", "w"],
     align: submarineMode && canShowSubmarineTorpedoScope() ? ["Digit3", "3"] : ["KeyA", "a"],
     help: ["KeyH", "h"], ascend: ["ArrowUp", "ArrowUp"], dive: ["ArrowDown", "ArrowDown"],
-    "forward-scope": ["Digit1", "1"], "observation-scope": ["Digit2", "2"], "torpedo-depth": ["KeyX", "x"] };
+    "forward-scope": ["Digit1", "1"], "observation-scope": ["Digit2", "2"] };
   const [code, key] = shortcuts[action];
   if (["ascend", "dive"].includes(action) && !submarineMode) return;
   handleGameKeyDown({ code, key, shiftKey: action === "ascend" || action === "dive", repeat: false,
@@ -2448,42 +2441,6 @@ function setBattleStation(station, confirmed = false) {
   updateSteeringModifierHint();
   updateTorpedoViewState();
   updateBattleStationButtons();
-}
-
-// Running depth of this player's torpedoes, set before the shot like the depth gear of the time.
-// "flat" hits every ship; "deep" runs under every surface hull and hits a submarine at periscope depth.
-let torpedoRunDepth = "flat";
-const torpedoRunDepthLabels = { flat: "flach", deep: "tief" };
-
-function torpedoRunDepthApplies() {
-  // A deeply submerged submarine always fires at its own depth.
-  return !scoutPlaneMode && !(submarineMode && getPlayerEffectiveSubmarineDepthState() === submarineDepthStates.submerged);
-}
-
-function toggleTorpedoRunDepth() {
-  if (scoutPlaneMode) return;
-  torpedoRunDepth = torpedoRunDepth === "deep" ? "flat" : "deep";
-  updateTorpedoRunDepthDisplay();
-  showDamageMessage(torpedoRunDepth === "deep"
-    ? "Lauftiefe tief: läuft unter Überwasserschiffen durch, trifft U-Boote auf Sehrohrtiefe"
-    : "Lauftiefe flach: trifft Schiffe an der Oberfläche", time, 2.4);
-}
-
-function updateTorpedoRunDepthDisplay() {
-  const applies = torpedoRunDepthApplies();
-  const label = applies ? torpedoRunDepthLabels[torpedoRunDepth] : "Bootstiefe";
-  const button = document.getElementById("torpedoRunDepthButton");
-  if (button) {
-    const hidden = scoutPlaneMode || !!(crewState && crewState.station !== "bridge");
-    if (button.hidden !== hidden) button.hidden = hidden;
-    button.disabled = !applies;
-    if (button.dataset.runDepth !== torpedoRunDepth) button.dataset.runDepth = torpedoRunDepth;
-  }
-  for (const id of ["torpedoRunDepthValue", "torpedoScopeRunDepthValue"]) {
-    const value = document.getElementById(id);
-    if (value && value.textContent !== label) value.textContent = label;
-  }
-  document.body.dataset.torpedoRunDepth = applies ? torpedoRunDepth : "boat";
 }
 
 function crewCommand(fields) {
@@ -6959,19 +6916,6 @@ function showDamageMessage(text, now = time, duration = 2.2) {
   }
 }
 
-// The server reports a torpedo that crossed a hull at the wrong depth and ran on.
-function notifyTorpedoPass(impact) {
-  const ownShipId = playerServerShipId ?? pendingPlayerServerShip?.id;
-  if (!ownShipId) return;
-  const under = impact.reason === "passed-under";
-  if (impact.shipId === ownShipId) {
-    showDamageMessage(under ? "Torpedo unterläuft das Ziel – zu tief eingestellt"
-      : "Torpedo läuft über das Ziel – zu flach eingestellt", time, 2.6);
-  } else if (impact.targetShipId === ownShipId) {
-    showDamageMessage(under ? "Torpedo unter dem Kiel durchgelaufen" : "Torpedo über das Boot hinweggelaufen", time, 2.6);
-  }
-}
-
 function notifyOwnWeaponImpact(impact, weaponLabel, notificationPrefix, sourceVehicleType = null) {
   const ownShipId = playerServerShipId ?? pendingPlayerServerShip?.id;
   if (!impact?.id || !ownShipId || impact.targetShipId !== ownShipId) return;
@@ -7226,8 +7170,7 @@ async function requestPlayerTorpedoFire() {
     verticalSpeed: scoutPlaneMode ? scoutPlaneVerticalSpeed : 0,
     tubeSide: requestedTubeSide,
     clientTime: performance.now() / 1000,
-    depthState: submarineMode ? getPlayerEffectiveSubmarineDepthState() : null,
-    runDepth: torpedoRunDepth
+    depthState: submarineMode ? getPlayerEffectiveSubmarineDepthState() : null
   };
   sendClientGameEvent("torpedo-fire-request", {
     request: summarizeFireRequest(fireRequest),
@@ -7240,7 +7183,7 @@ async function requestPlayerTorpedoFire() {
     const response = await fetch(getFireTorpedoEndpoint(), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(crewState ? crewCommand({ tubeSide: requestedTubeSide, runDepth: torpedoRunDepth }) : fireRequest)
+      body: JSON.stringify(crewState ? crewCommand({ tubeSide: requestedTubeSide }) : fireRequest)
     });
     if (!response.ok) {
       if (response.status === 403) {
@@ -9395,7 +9338,7 @@ function drawRadarTorpedoes(ctx, centerX, centerY, playerPosition, torpedoes, ra
   const underwater = usesUnderwaterRadar(submarineMode, playerSubmarineDepthOffset, submarineDepthOffsets.periscope);
   for (const torpedo of torpedoes) {
     if (visible >= 16) break;
-    if (!torpedoVisibleAtRadarDepth(underwater, torpedo, submarineVisualScale)) continue;
+    if (!torpedoVisibleAtRadarDepth(underwater, torpedo)) continue;
     if (!Number.isFinite(torpedo.x) || !Number.isFinite(torpedo.z)) continue;
 
     const position = { x: torpedo.x, z: torpedo.z };
@@ -9453,8 +9396,7 @@ function drawRadarTargetLine(ctx, centerX, centerY, radius, playerPosition, visi
 
 function findRadarTargetLineObstruction(playerPosition, firingHeading, contacts, radarRange,
   launchY = submarineMode && boat.root.position.y < -1.87 * submarineVisualScale
-    ? boat.root.position.y + .2 * submarineVisualScale
-    : torpedoRunDepth === "deep" ? torpedoDeepRunY(submarineVisualScale) : .05) {
+    ? boat.root.position.y + .2 * submarineVisualScale : .05) {
   let best = null;
   const forward = { x: Math.sin(firingHeading), z: Math.cos(firingHeading) };
   for (const contact of contacts) {
@@ -14703,10 +14645,6 @@ function renderServerTorpedoImpacts(impacts) {
     const key = `${impact.id}:${impact.reason}:${impact.t}`;
     if (torpedoSystem.serverImpactIds.has(key)) return;
     torpedoSystem.serverImpactIds.add(key);
-    if (isTorpedoPass(impact)) {
-      notifyTorpedoPass(impact);
-      return;
-    }
     const sourceVehicleType = torpedoSystem.serverSourceVehicleTypes.get(impact.id);
     notifyOwnWeaponImpact(impact, "Torpedo", "torpedo", sourceVehicleType === "scout-plane" ? sourceVehicleType : null);
 
@@ -14871,8 +14809,7 @@ function createServerTorpedoVisual(system, snapshot, snapshotReceivedAt = time, 
 function getServerTorpedoLaunch(system, snapshot, snapshotServerTime = null) {
   const heading = Number.isFinite(snapshot.heading) ? snapshot.heading : 0;
   const serverPosition = new Vector3(snapshot.x, Number.isFinite(snapshot.y) ? snapshot.y : 0.05, snapshot.z);
-  // A deep-set torpedo still leaves its tube at the surface; only a submerged submarine launches under water.
-  if (snapshot.y < torpedoDeepRunY(submarineVisualScale) - 1 && snapshot.state !== "airborne") {
+  if (snapshot.y < -1 && snapshot.state !== "airborne") {
     return { mode: "underwater", heading, start: serverPosition, puffPosition: serverPosition,
       muzzlePosition: serverPosition, tubeSide: snapshot.tubeSide ?? 0, blendUntil: 0,
       showMuzzleEffect: false, sourceVehicleType: "submarine", sourceSpeed: 0 };

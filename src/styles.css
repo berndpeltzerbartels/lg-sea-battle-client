@@ -1371,37 +1371,6 @@ body[data-player-vehicle="submarine"] .align-weapons-group {
 .align-weapons-group:has(#depthChargeButton:not([hidden])) > span { display: none; }
 #depthChargeButton:not([hidden]) { grid-column: 1 / -1; }
 .align-weapons-button:disabled { opacity: .45; cursor: default; }
-#torpedoRunDepthButton:not([hidden]) { grid-column: 1 / -1; }
-/* With depth charges both share one row, so the panel needs no extra height. */
-.align-weapons-group:has(#depthChargeButton:not([hidden])):has(#torpedoRunDepthButton:not([hidden])) #depthChargeButton,
-.align-weapons-group:has(#depthChargeButton:not([hidden])) #torpedoRunDepthButton:not([hidden]) { grid-column: auto; }
-#torpedoRunDepthButton b { color: rgb(255 239 164 / 95%); }
-#torpedoRunDepthButton[data-run-depth="deep"] { border-color: rgb(255 239 164 / 55%); }
-
-.torpedo-scope-run-depth {
-  position: absolute;
-  left: 50%;
-  top: 11%;
-  transform: translateX(-50%);
-  color: var(--periscope-ink-soft);
-  font: 800 10px/1 Inter, Arial, sans-serif;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-.torpedo-scope-run-depth strong { margin-left: 6px; color: var(--periscope-ink-strong); }
-.torpedo-scope-run-depth kbd {
-  display: inline-grid;
-  min-width: 16px;
-  height: 13px;
-  place-items: center;
-  margin-left: 6px;
-  padding: 0 3px;
-  border: 1px solid var(--periscope-ink-soft);
-  border-radius: 4px;
-  background: var(--periscope-key-fill);
-  font: inherit;
-}
 
 .role-hotkeys { display: none; }
 @media (min-width: 0px) {
@@ -1792,8 +1761,8 @@ body[data-torpedo-view="active"] .torpedo-scope {
 .torpedo-scope-scale-marker {
   position: absolute;
   top: 50%;
-  width: 14px;
-  height: 3px;
+  width: 32px;
+  height: 4px;
   border-radius: 999px;
   background: var(--periscope-ink-strong);
   box-shadow: 0 0 5px rgb(1 7 8 / 20%);
@@ -1801,16 +1770,16 @@ body[data-torpedo-view="active"] .torpedo-scope {
 }
 
 .torpedo-scope-rudder-scale .torpedo-scope-scale-marker {
-  top: 8px;
-  bottom: -1px;
-  width: 2px;
+  top: -4px;
+  bottom: -10px;
+  width: 3px;
   height: auto;
   display: block;
   transform: translateX(-50%);
 }
 
 .torpedo-scope-bearing-scale .torpedo-scope-scale-marker {
-  left: -6px;
+  left: -22px;
   display: block;
 }
 
@@ -1824,7 +1793,7 @@ body[data-torpedo-view="active"] .torpedo-scope {
 }
 
 .torpedo-scope-zoom-scale .torpedo-scope-scale-marker {
-  right: -6px;
+  right: -22px;
   display: block;
 }
 
@@ -2331,8 +2300,8 @@ body[data-underwater-view="true"][data-player-vehicle="submarine"] .torpedo-scop
 .observation-periscope-scale-marker {
   position: absolute;
   top: 50%;
-  width: 14px;
-  height: 3px;
+  width: 32px;
+  height: 4px;
   border-radius: 999px;
   background: var(--periscope-ink-strong);
   box-shadow: 0 0 5px rgb(1 7 8 / 20%);
@@ -2340,11 +2309,11 @@ body[data-underwater-view="true"][data-player-vehicle="submarine"] .torpedo-scop
 }
 
 .observation-periscope-bearing-scale .observation-periscope-scale-marker {
-  left: -6px;
+  left: -22px;
 }
 
 .observation-periscope-zoom-scale .observation-periscope-scale-marker {
-  right: -6px;
+  right: -22px;
 }
 
 .observation-periscope-edge-scale {
