@@ -72,7 +72,7 @@ import { acquireProjectileVisual, releaseProjectileVisual, advanceProjectileSamp
 import { WeaponHeadingHold, WeaponShotEvents, remoteShotFlight } from "./weaponPresentation.js";
 import { drawRadarWeaponLines } from "./radarWeaponLines.js";
 import { createFlakShield } from "./flakShield.js";
-import { usesUnderwaterRadar, shipVisibleAtRadarDepth, torpedoVisibleAtRadarDepth, torpedoTargetAtDepth, torpedoDeepRunY, isTorpedoPass } from "./radarDepthVisibility.js";
+import { usesUnderwaterRadar, shipVisibleAtRadarDepth, torpedoVisibleAtRadarDepth, torpedoTargetAtDepth } from "./radarDepthVisibility.js";
 import "./crew.css";
 import { Scene } from "@babylonjs/core/scene";
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
@@ -1044,8 +1044,6 @@ function handleGameKeyDown(event) {
     event.preventDefault();
   }
   if (playerActive && isTorpedoFireKey(event) && !event.repeat) {
-    // Shift+Space: a submarine's torpedo set to periscope depth; it runs under every surface ship.
-    nextTorpedoRunDepth = submarineMode && event.shiftKey ? "deep" : "flat";
     heldControls.set("fire", true, "keyboard");
     event.preventDefault();
   }
@@ -1471,7 +1469,7 @@ const gamepadInput = createGamepadInput({
   contextActions: () => scoutPlaneMode ? null : controllerActionsFor({ ...playerControlContext(), depthChargesReady: true }),
   getGamepads: () => navigator.getGamepads?.() ?? [],
   direction: (direction, down) => { if (down) unlockGameAudio(); heldControls.set(direction, down, "gamepad"); },
-  fire: down => { if (down) { unlockGameAudio(); nextTorpedoRunDepth = "flat"; } heldControls.set("fire", down, "gamepad"); },
+  fire: down => { if (down) unlockGameAudio(); heldControls.set("fire", down, "gamepad"); },
   analog: (horizontal, vertical, axes) => {
     if (scoutPlaneMode || (crewState && crewState.station !== "bridge")) return;
     const command = gamepadBridgeState(horizontal, vertical);
@@ -2365,13 +2363,6 @@ function cycleGamepadStation(step) {
 
 function gamepadAction(action) {
   unlockGameAudio();
-  if (action === "periscope-torpedo") {
-    if (submarineMode && !flakViewActive && !cannonViewActive) {
-      nextTorpedoRunDepth = "deep";
-      requestPlayerWeaponFire();
-    }
-    return;
-  }
   const shortcuts = { zoom: ["KeyZ", "z"], "depth-charge": ["KeyW", "w"],
     align: submarineMode && canShowSubmarineTorpedoScope() ? ["Digit3", "3"] : ["KeyA", "a"],
     help: ["KeyH", "h"], ascend: ["ArrowUp", "ArrowUp"], dive: ["ArrowDown", "ArrowDown"],
@@ -7130,9 +7121,6 @@ function reconcilePlayerMotionAcknowledgement(snapshot, motion, sentCrew, sentSh
   return false;
 }
 
-// Running depth of the next own torpedo: "deep" only for a submarine's periscope-depth shot.
-let nextTorpedoRunDepth = "flat";
-
 function requestPlayerWeaponFire() {
   if (lookoutViewActive) return;
   if (submarineMode && !canFireSubmarineTorpedoAtCurrentDepth()) {
@@ -7182,10 +7170,8 @@ async function requestPlayerTorpedoFire() {
     verticalSpeed: scoutPlaneMode ? scoutPlaneVerticalSpeed : 0,
     tubeSide: requestedTubeSide,
     clientTime: performance.now() / 1000,
-    depthState: submarineMode ? getPlayerEffectiveSubmarineDepthState() : null,
-    runDepth: submarineMode ? nextTorpedoRunDepth : "flat"
+    depthState: submarineMode ? getPlayerEffectiveSubmarineDepthState() : null
   };
-  nextTorpedoRunDepth = "flat";
   sendClientGameEvent("torpedo-fire-request", {
     request: summarizeFireRequest(fireRequest),
     playerServerShipId,
@@ -9352,7 +9338,7 @@ function drawRadarTorpedoes(ctx, centerX, centerY, playerPosition, torpedoes, ra
   const underwater = usesUnderwaterRadar(submarineMode, playerSubmarineDepthOffset, submarineDepthOffsets.periscope);
   for (const torpedo of torpedoes) {
     if (visible >= 16) break;
-    if (!torpedoVisibleAtRadarDepth(underwater, torpedo, submarineVisualScale)) continue;
+    if (!torpedoVisibleAtRadarDepth(underwater, torpedo)) continue;
     if (!Number.isFinite(torpedo.x) || !Number.isFinite(torpedo.z)) continue;
 
     const position = { x: torpedo.x, z: torpedo.z };
@@ -14659,8 +14645,6 @@ function renderServerTorpedoImpacts(impacts) {
     const key = `${impact.id}:${impact.reason}:${impact.t}`;
     if (torpedoSystem.serverImpactIds.has(key)) return;
     torpedoSystem.serverImpactIds.add(key);
-    // A torpedo that ran under or over a hull just runs on: no explosion, no message.
-    if (isTorpedoPass(impact)) return;
     const sourceVehicleType = torpedoSystem.serverSourceVehicleTypes.get(impact.id);
     notifyOwnWeaponImpact(impact, "Torpedo", "torpedo", sourceVehicleType === "scout-plane" ? sourceVehicleType : null);
 
@@ -14825,8 +14809,7 @@ function createServerTorpedoVisual(system, snapshot, snapshotReceivedAt = time, 
 function getServerTorpedoLaunch(system, snapshot, snapshotServerTime = null) {
   const heading = Number.isFinite(snapshot.heading) ? snapshot.heading : 0;
   const serverPosition = new Vector3(snapshot.x, Number.isFinite(snapshot.y) ? snapshot.y : 0.05, snapshot.z);
-  // A periscope-depth torpedo from a boat at periscope depth leaves at the surface; only a deep boat launches under water.
-  if (snapshot.y < torpedoDeepRunY(submarineVisualScale) - 1 && snapshot.state !== "airborne") {
+  if (snapshot.y < -1 && snapshot.state !== "airborne") {
     return { mode: "underwater", heading, start: serverPosition, puffPosition: serverPosition,
       muzzlePosition: serverPosition, tubeSide: snapshot.tubeSide ?? 0, blendUntil: 0,
       showMuzzleEffect: false, sourceVehicleType: "submarine", sourceSpeed: 0 };
@@ -15013,9 +14996,6 @@ function applyServerTorpedoSnapshot(visual, snapshot, snapshotReceivedAt = time)
   }
 }
 
-// Height over which a climbing torpedo levels out in the picture.
-const TORPEDO_LEVEL_OUT_HEIGHT = 3.5;
-
 function updateServerTorpedoVisuals(system, dt, now) {
   system.serverVisuals.forEach((visual) => {
     const forward = visual.forward;
@@ -15030,27 +15010,8 @@ function updateServerTorpedoVisuals(system, dt, now) {
     if (visual.serverState === "running" && visual.serverPosition.y < -1) {
       visual.root.position.x += (projected.x - visual.root.position.x) * Math.min(1, dt * 10);
       visual.root.position.z += (projected.z - visual.root.position.z) * Math.min(1, dt * 10);
-      // A periscope-depth torpedo from a deep boat climbs until it levels out at its run depth.
-      // The server climbs in a straight line; only the picture rounds off the last metres
-      // (a cubic that meets the run depth level), so the nose comes up smoothly without a kink.
-      const climb = visual.verticalSpeed > 0 ? visual.verticalSpeed : 0;
-      let climbSlope = 0;
-      if (climb) {
-        const runY = torpedoDeepRunY(submarineVisualScale);
-        const remaining = Math.max(0, runY - (visual.serverPosition.y + climb * snapshotAge));
-        if (remaining >= TORPEDO_LEVEL_OUT_HEIGHT) {
-          visual.root.position.y = runY - remaining;
-          climbSlope = 1;
-        } else {
-          const ratio = remaining / TORPEDO_LEVEL_OUT_HEIGHT;
-          visual.root.position.y = runY - TORPEDO_LEVEL_OUT_HEIGHT * ratio * ratio * (2 - ratio);
-          climbSlope = ratio * (4 - 3 * ratio);
-        }
-      } else {
-        visual.root.position.y = visual.serverPosition.y;
-      }
-      visual.root.rotationQuaternion = Quaternion.FromEulerAngles(
-        climbSlope ? -Math.atan2(climb * climbSlope, visual.speed || 1) : 0, visual.heading, 0);
+      visual.root.position.y = visual.serverPosition.y;
+      visual.root.rotationQuaternion = Quaternion.FromEulerAngles(0, visual.heading, 0);
       visual.body?.setEnabled(true);
       visual.nose?.setEnabled(true);
       if (visual.propeller) visual.propeller.rotation.z = now * 45;

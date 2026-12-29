@@ -4,7 +4,7 @@ import { roleHotkeys } from './role-hotkeys.js';
 export const CONTROLLER_STORAGE_KEY = 'seaBattle.controllerBindings.v1';
 export const CONTROLLER_ACTIONS = [
   'directX', 'directY', 'left', 'right', 'up', 'down', 'aimX', 'aimY', 'aimLeft', 'aimRight', 'aimUp', 'aimDown', 'fire', 'stationPrevious', 'stationNext',
-  'zoom', 'depth-charge', 'ascend', 'dive', 'throttleHold', 'align', 'help', 'forward-scope', 'observation-scope', 'periscope-torpedo'
+  'zoom', 'depth-charge', 'ascend', 'dive', 'throttleHold', 'align', 'help', 'forward-scope', 'observation-scope'
 ];
 const button = index => ({ kind: 'button', index });
 const axis = index => ({ kind: 'axis', index, sign: 1 });
@@ -14,7 +14,7 @@ const standard = {
   stationPrevious: [button(4)], stationNext: [button(3), button(5)],
   zoom: [button(6)], 'depth-charge': [button(2)], ascend: [button(12)], dive: [button(13)],
   throttleHold: [button(10)], align: [button(1)], help: [button(9)],
-  'forward-scope': [button(14)], 'observation-scope': [button(15)], 'periscope-torpedo': [button(11)]
+  'forward-scope': [button(14)], 'observation-scope': [button(15)]
 };
 const n64 = {
   directX: [axis(1)], directY: [axis(2)], aimX: [axis(1)], aimY: [axis(2)],
@@ -127,7 +127,7 @@ export function captureControllerBinding(baseline, pad, action) {
 export function controllerActionsFor(context) {
   const keys = roleHotkeys(context);
   const active = new Set(['help', 'stationPrevious', 'stationNext']);
-  const actions = { Leertaste: 'fire', '⇧ Leertaste': 'periscope-torpedo', Z: 'zoom', W: 'depth-charge', A: 'align',
+  const actions = { Leertaste: 'fire', Z: 'zoom', W: 'depth-charge', A: 'align',
     '3': 'align', '⇧↑': 'ascend', '⇧↓': 'dive', '1': 'forward-scope', '2': 'observation-scope' };
   for (const [key, label] of keys) {
     if (actions[key]) active.add(actions[key]);

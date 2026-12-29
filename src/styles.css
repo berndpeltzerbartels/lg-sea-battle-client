@@ -1537,43 +1537,6 @@ body[data-torpedo-view="active"] .torpedo-scope {
   font: inherit;
 }
 
-/* Submarine fire keys at the bottom of the scope: plain torpedo and the periscope-depth torpedo. */
-.periscope-fire-keys {
-  position: absolute;
-  left: 50%;
-  bottom: 8%;
-  display: none;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  transform: translateX(-50%);
-  color: var(--periscope-ink-strong);
-  font: 800 11px/1 Inter, Arial, sans-serif;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-body[data-player-vehicle="submarine"][data-torpedo-view="active"] .torpedo-scope-fire-keys {
-  display: flex;
-}
-.periscope-fire-keys > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.periscope-fire-keys kbd {
-  display: inline-grid;
-  min-width: 16px;
-  height: 15px;
-  place-items: center;
-  padding: 0 4px;
-  border: 1px solid var(--periscope-ink-soft);
-  border-radius: 4px;
-  background: var(--periscope-key-fill);
-  color: var(--periscope-ink-strong);
-  font: inherit;
-  font-size: 10px;
-}
-
 .torpedo-scope-line,
 .torpedo-scope-range,
 .torpedo-scope-scale {

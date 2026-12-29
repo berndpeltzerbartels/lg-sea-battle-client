@@ -7,8 +7,7 @@ export function roleHotkeys({ role, members = [], playerId, depthChargesReady = 
       if (depth === 'surface') keys.push(['F', 'Flak'], ['A', 'Flak ausrichten'], ['⇧A', 'Flugabwehr']);
       keys.push(['↑ ↓', 'Fahrt'], ['← →', observationScope ? 'Blickrichtung' : 'Ruder']);
       if (depth === 'surface' || depth === 'submerged' || torpedoScope)
-        keys.push(['Leertaste', observationScope ? 'Torpedo voraus' : 'Torpedo'],
-          ['⇧ Leertaste', 'Torpedo auf Sehrohrtiefe']);
+        keys.push(['Leertaste', observationScope ? 'Torpedo voraus' : 'Torpedo']);
       if (periscopeAvailable) keys.push(['1', 'Sehrohr voraus'], ['2', '360°-Sehrohr'], ['3', 'Boot auf Peilung']);
       if (torpedoScope || observationScope) keys.push(['Z', 'Vergrößerung']);
     }
