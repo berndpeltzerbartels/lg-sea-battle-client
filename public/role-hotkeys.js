@@ -24,7 +24,7 @@ export function roleHotkeys({ role, members = [], playerId, depthChargesReady = 
     if (station !== role && free(station)) keys.push([key, label]);
   }
   if (role === 'bridge') {
-    keys.push(['↑ ↓', 'Fahrt'], ['← →', 'Ruder'], ['Leertaste', 'Torpedo'], ['X', 'Lauftiefe flach / tief'], ['T', 'Torpedo-Präzision']);
+    keys.push(['↑ ↓', 'Fahrt'], ['← →', 'Ruder'], ['Leertaste', 'Torpedo'], ['T', 'Torpedo-Präzision']);
     if (torpedoScope) keys.push(['Z', 'Vergrößerung']);
     if (['flak', 'cannon', 'lookout'].some(free)) keys.push(['A', 'Geschütze ausrichten'], ['⇧A', 'Flugabwehr']);
   } else {
