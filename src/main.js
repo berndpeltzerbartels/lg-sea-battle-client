@@ -3898,6 +3898,7 @@ function alignWeaponsForBridge(mode = "flat") {
   if (!crewState || crewState.station === "flak" || crewState.station === "bridge") weaponHeadingHold.align("flak");
   if (!crewState || crewState.station === "cannon" || crewState.station === "bridge") weaponHeadingHold.align("cannon");
   if (crewState && crewState.station === "bridge") {
+    if (playerHullType === "destroyer") return;
     return alignUnoccupiedCrewWeapons(mode);
   }
   const airDefense = mode === "air-defense";
@@ -4296,6 +4297,11 @@ function shortestAngleDelta(from, to) {
   return delta;
 }
 
+/** A gun of the own destroyer, which a bot mans while no person stands at it. */
+function destroyerBotGunStation(station) {
+  return playerHullType === "destroyer" && Boolean(gunStationWeapon(station));
+}
+
 function updateBattleStationButtons() {
   bridgeViewButton?.classList.toggle("is-active", !lookoutViewActive && !flakViewActive && !cannonViewActive && !torpedoScopeActive);
   lookoutViewButton?.classList.toggle("is-active", lookoutViewActive);
@@ -4314,10 +4320,14 @@ function updateBattleStationButtons() {
       const occupant = station === "bridge" && isBotCrew() ? { name: "Bot", playerId: "bot" }
         : crewState.members.find(m => m.station === station);
       const occupied = occupant && occupant.playerId !== playerId;
+      // On a destroyer a bot mans every gun nobody stands at; switching there takes it over.
+      const botGunner = !occupant && destroyerBotGunStation(station);
       button.disabled = Boolean(occupied || crewSwitchPending);
       button.classList.toggle("crew-occupied", Boolean(occupied));
-      button.dataset.occupant = occupant?.name ?? "";
-      button.title = occupied ? `Besetzt: ${occupant.name}` : occupant ? "Deine Position" : "Frei";
+      button.classList.toggle("bot-manned", botGunner);
+      button.dataset.occupant = occupant?.name ?? (botGunner ? "Bot" : "");
+      button.title = occupied ? `Besetzt: ${occupant.name}` : occupant ? "Deine Position"
+        : botGunner ? "Bot – übernehmen" : "Frei";
       button.setAttribute("aria-label", `${button.dataset.label ?? (station === "lookout" ? "Ausguck" : station === "bridge" ? "Bruecke" : station === "flak" ? "Flak" : "Kanone")}: ${button.title}`);
     }
     document.body.dataset.crewStation = crewState.mount ?? crewState.station;
@@ -4337,9 +4347,9 @@ function updateBattleStationButtons() {
     torpedoAidButton.classList.toggle("is-disabled", torpedoDisabled);
   }
   updateCannonSightDisplay();
-  const nothingFree = crewState?.station === "bridge" && ["flak", "cannon", "lookout",
-    ...(playerHullType === "destroyer" ? destroyerExtraGuns : [])].every(station =>
-    crewState.members.some(m => m.station === station));
+  // On a destroyer's bridge there is nothing to align: bots man the free guns.
+  const nothingFree = crewState?.station === "bridge" && (playerHullType === "destroyer"
+    || ["flak", "cannon", "lookout"].every(station => crewState.members.some(m => m.station === station)));
   if (alignWeaponsButton) alignWeaponsButton.disabled = !!nothingFree;
   if (alignAirDefenseButton) {
     alignAirDefenseButton.disabled = !!nothingFree;

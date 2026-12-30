@@ -943,6 +943,22 @@ body[data-bomb-bay-view="active"] .air-torpedo-sight-overlay {
   display: none;
 }
 
+/* A bot mans this gun; the station stays free to take over. Raised so a neighbour never hides the tag. */
+.battle-station.bot-manned { z-index: 2; }
+.battle-station.bot-manned::before {
+  content: "Bot";
+  position: absolute;
+  top: -6px;
+  right: -5px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: #3d5566;
+  color: #d8ecf7;
+  font: 800 6px/9px Inter, Arial, sans-serif;
+  letter-spacing: .02em;
+  pointer-events: none;
+}
+
 .battle-station-cannon {
   right: 27%;
   top: 8px;
