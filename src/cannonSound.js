@@ -17,7 +17,8 @@ export function cannonSpatialMix(position, listener, rangeScale = 1, options = {
   return { ...mix, gain: mix.gain * 1.6 };
 }
 
-export function createCannonSound({ context, destination = context.destination, url, urls, report = () => {}, maxVoices = 6, spatialMix = cannonSpatialMix }) {
+// variation: each shot slightly different ({ rate: ±share of pitch, gainDb: ±dB }), so salvos never sound identical.
+export function createCannonSound({ context, destination = context.destination, url, urls, report = () => {}, maxVoices = 6, spatialMix = cannonSpatialMix, variation = null, random = Math.random }) {
   let buffers = [], pending, disposed = false, lastUpdate = -Infinity, retryAt = 0;
   let listener = { x: 0, z: 0, heading: 0, muted: false };
   const voices = new Map(), seen = new Set();
@@ -55,7 +56,8 @@ export function createCannonSound({ context, destination = context.destination, 
       seen.add(id);
       if (seen.size > 128) seen.delete(seen.values().next().value);
       const mix = spatialMix(own ? listener : position, listener, options.rangeScale ?? 1, options);
-      const strength = options.gain ?? 1;
+      const strength = (options.gain ?? 1) * (variation ? 10 ** ((random() * 2 - 1) * variation.gainDb / 20) : 1);
+      const pitch = variation ? 1 + (random() * 2 - 1) * variation.rate : 1;
       mix.gain *= strength;
       if (mix.gain < .002) return;
       if (voices.size >= maxVoices) {
@@ -70,7 +72,8 @@ export function createCannonSound({ context, destination = context.destination, 
       // Choose the prepared listening-side variant once; actual depth controls the listener.
       const deep = listener.underwater && listener.deepSubmerged;
       const variant = deep ? options.deepVariant ?? options.variant : options.variant;
-      const rate = deep ? options.deepRate ?? options.rate : options.rate;
+      const chosenRate = deep ? options.deepRate ?? options.rate : options.rate;
+      const rate = variation ? (chosenRate ?? 1) * pitch : chosenRate;
       source.buffer = buffers[(variant ?? 0) % buffers.length];
       if (rate !== undefined) source.playbackRate.value = rate;
       source.loop = false;

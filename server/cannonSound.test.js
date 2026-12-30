@@ -155,3 +155,33 @@ test('depth charges choose new surface/periscope audio but preserve the deep sam
     audio.dispose();
   } finally { globalThis.fetch = original; }
 });
+
+test('with variation each cannon shot differs slightly in pitch and level, within bounds', async () => {
+  const original = globalThis.fetch;
+  const sources = [], gains = [];
+  const param = () => ({ value: 0, setTargetAtTime(value) { this.target = value; } });
+  const node = () => ({ connect() {}, disconnect() {}, gain: param(), frequency: param(), pan: param() });
+  const context = { currentTime: 0, state: 'running', destination: {},
+    decodeAudioData: async () => ({ duration: 2.8 }),
+    createGain: () => { const gain = node(); gains.push(gain); return gain; }, createBiquadFilter: node,
+    createStereoPanner: node, createBufferSource: () => {
+      const source = { ...node(), playbackRate: param(), start() {}, stop() {} }; sources.push(source); return source;
+    } };
+  const draws = [0, 0, 1, 1, .5, .5];
+  try {
+    globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(2) });
+    const plain = createCannonSound({ context, url: '/c.wav', maxVoices: 4 });
+    await plain.unlock();
+    plain.shot('p', { x: 0, z: 0 }, true);
+    const plainLevel = gains[0].gain.value;
+    assert.equal(sources[0].playbackRate.value, 0, 'without variation the pitch stays untouched');
+    const varied = createCannonSound({ context, url: '/c.wav', maxVoices: 4, variation: { rate: .05, gainDb: 1.5 }, random: () => draws.shift() });
+    await varied.unlock();
+    varied.shot('low', { x: 0, z: 0 }, true);
+    varied.shot('high', { x: 0, z: 0 }, true);
+    varied.shot('middle', { x: 0, z: 0 }, true);
+    assert.deepEqual(sources.slice(1).map(s => +s.playbackRate.value.toFixed(3)), [.95, 1.05, 1]);
+    const levels = gains.slice(1).map(g => g.gain.value / plainLevel);
+    assert.ok(Math.abs(levels[0] - 10 ** (-1.5 / 20)) < 1e-9 && Math.abs(levels[1] - 10 ** (1.5 / 20)) < 1e-9 && Math.abs(levels[2] - 1) < 1e-9, levels.join());
+  } finally { globalThis.fetch = original; }
+});
