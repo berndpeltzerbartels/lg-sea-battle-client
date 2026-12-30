@@ -1,6 +1,15 @@
+/** Seconds a gun keeps its world heading after the gunner last moved or fired it. */
+export const WEAPON_HEADING_HOLD_SECONDS = 4;
+
+/**
+ * A gun the gunner moved keeps its world heading while the ship turns, but only while the gunner
+ * is busy with it: moving or firing it extends the hold, after a pause it turns with the ship again.
+ */
 export class WeaponHeadingHold {
-  constructor() {
+  constructor(holdSeconds = WEAPON_HEADING_HOLD_SECONDS) {
+    this.holdSeconds = holdSeconds;
     this.enabled = { flak: false, cannon: false };
+    this.activeAt = { flak: 0, cannon: 0 };
   }
 
   occupy(weapon, occupied) {
@@ -8,8 +17,12 @@ export class WeaponHeadingHold {
   }
 
   align(weapon) { this.enabled[weapon] = false; }
-  manual(weapon) { this.enabled[weapon] = true; }
-  follows(weapon) { return this.enabled[weapon]; }
+  /** The gunner moved or fired the gun. */
+  manual(weapon, now = 0) { this.enabled[weapon] = true; this.activeAt[weapon] = now; }
+  follows(weapon, now = 0) {
+    if (this.enabled[weapon] && now - this.activeAt[weapon] > this.holdSeconds) this.enabled[weapon] = false;
+    return this.enabled[weapon];
+  }
 }
 
 export class WeaponShotEvents {

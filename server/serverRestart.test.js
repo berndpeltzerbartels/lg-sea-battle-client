@@ -35,6 +35,7 @@ test("new server instance sinks once even with identical ship IDs; old packets c
     sideViewSandboxMode: false, playerDamageState: "active", time: 10,
     showRoundResult: () => false, switchToAssignedVehicle: () => false,
     crewState: null, playerId: "player-test",
+    isOwnCrewShip: (ship) => ship?.controlledBy === "player-test",
     pendingPlayerServerShip: {}, playerServerTarget: {}, accepted: 0,
     document: { body: { dataset: {} } }, calls: 0
   };

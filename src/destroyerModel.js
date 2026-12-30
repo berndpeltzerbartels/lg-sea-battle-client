@@ -179,9 +179,9 @@ export function createDestroyerModel(scene, { name = "destroyer", teamMaterials,
     createSideTorpedoTube(`${name}_tube_${side < 0 ? "p" : "s"}`, scene, add, teamMaterials, tubeOpeningMaterial, side, DESTROYER_TUBE.z);
   }
 
-  // Low platform between the funnels, below the funnel casings, wide enough for a cannon on
-  // each side; each fires over its own side, the funnels close it fore and aft.
-  const midGunPodest = house("mid_gun_podest", 1.16, 0.16, 0.78, 0.15);
+  // Low platform between the funnels, below the funnel casings, for one cannon on the centre
+  // line; it fires over either side, the funnels close it fore and aft.
+  const midGunPodest = house("mid_gun_podest", 0.7, 0.16, 0.7, 0.15);
 
   // High flak platform aft of the second funnel.
   const highFlakHouse = house("high_flak_house", 1.0, 0.32, 1.0, -2.12);
@@ -205,15 +205,15 @@ export function createDestroyerModel(scene, { name = "destroyer", teamMaterials,
     anchors: {
       forwardCannon: { z: forwardCannonZ, deckY: getDestroyerDeckY(forwardCannonZ) },
       forwardFlak: { z: forwardFlakZ, deckY: flakPodest.metadata.topY },
-      midCannons: { z: 0.15, x: 0.34, deckY: midGunPodest.metadata.topY },
+      midCannon: { z: 0.15, deckY: midGunPodest.metadata.topY },
       highFlak: { z: -2.12, deckY: highFlakHouse.metadata.topY },
       aftCannon: { z: -4.3, deckY: aftHouse.metadata.topY },
       sternRackZ: -6.0,
       throwers: throwerZ.map((z) => ({ z, x: 0.66 })),
       // Just ahead of the window band, so the preview needs no hidden-mesh list like the torpedo boat's.
       bridgeEye: { x: 0, y: windowTopY - windowHeight * 0.4, z: wheelhouseZ + wheelhouseDepth * 0.5 + 0.03 },
-      // Look-out stands on the roof platform.
-      bridgeRoof: { x: 0, y: roofPlatform.metadata.topY, z: 3.3 }
+      // The destroyer's look-out sits at the mast top: not realistic, but the widest view.
+      bridgeRoof: { x: 0, y: mastBottomY + mastHeight, z: 2.68 }
     }
   };
 }

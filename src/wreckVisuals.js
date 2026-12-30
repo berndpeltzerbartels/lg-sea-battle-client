@@ -16,7 +16,7 @@ export function createWreckVisuals({ create, update, dispose }) {
         const age = Math.max(0, snapshot.t - wreck.sunkAt);
         if (seen.has(wreck.id) || age >= 35) continue;
         seen.set(wreck.id, wreck.sunkAt + 35);
-        if (wreck.ship.controlledBy === controller) continue;
+        if (typeof controller === "function" ? controller(wreck.ship) : wreck.ship.controlledBy === controller) continue;
         const motion = create(wreck, age);
         if (motion) motions.set(wreck.id, motion);
         if (motions.size > 256) {

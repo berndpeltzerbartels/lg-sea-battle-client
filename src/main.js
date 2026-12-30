@@ -673,11 +673,11 @@ document.body.dataset.playerHullType = playerHullType;
 // stations use; the extra stations swap their gun into boat.sternFlak / boat.bowCannon, so
 // sights, firing and the self-fire lock work unchanged.
 const destroyerGunMounts = { flak: "forwardFlak", cannon: "forwardCannon", "flak-aft": "highFlak", "cannon-aft": "aftCannon",
-  "cannon-mid-port": "midCannonPort", "cannon-mid-starboard": "midCannonStarboard" };
+  "cannon-mid": "midCannon" };
 // Same order as the server's Destroyer.EXTRA_GUNS: the snapshot's extraGunAims follow it.
-const destroyerExtraGuns = ["cannon-aft", "flak-aft", "cannon-mid-port", "cannon-mid-starboard"];
+const destroyerExtraGuns = ["cannon-aft", "flak-aft", "cannon-mid"];
 const destroyerGunNamePrefixes = { flak: "fwd", cannon: "fwd", "flak-aft": "high", "cannon-aft": "aft",
-  "cannon-mid-port": "midp", "cannon-mid-starboard": "mids" };
+  "cannon-mid": "mid" };
 let activeFlakMount = "flak";
 let activeCannonMount = "cannon";
 // Last known aim of every own gun (server state); the active guns use flakYaw / cannonYaw.
@@ -693,12 +693,23 @@ if (sideViewSandboxMode) {
 }
 const playerId = playerLogin.playerId;
 let crewState = normalizeCrewView(initialCrewView);
+
+/** Aboard the colour's bot destroyer the bot steers: the crew's ship is known by its id, its controller is "bot". */
+function isBotCrew() {
+  return typeof crewState?.controller === "string" && crewState.controller.startsWith("crew-");
+}
+
+function isOwnCrewShip(ship) {
+  if (!ship) return false;
+  return isBotCrew() ? ship.id === crewState.shipId && ship.controlledBy === "bot"
+    : ship.controlledBy === (crewState?.controller ?? playerId);
+}
 let crewSwitchPending = false;
 if (!sideViewSandboxMode) mountCrewInbox(gameEndpoint("/crew-inbox.html"));
 const playerTeamId = getRequestedPlayerTeamId(gameState.ships, playerLogin.teamId);
 const playerShips = getTeamShips(gameState.ships, playerTeamId);
 const enemyShips = getEnemyShips(gameState.ships, playerTeamId);
-const initialPlayerSpawn = createPlayerSpawn(playerShips, crewState?.controller ?? playerId);
+const initialPlayerSpawn = createPlayerSpawn(playerShips);
 let playerServerShipId = initialPlayerSpawn.shipId;
 const initialPlayerShip = gameState.ships.find((ship) => ship.id === playerServerShipId);
 let playerBearingPosition = initialPlayerSpawn.position;
@@ -944,9 +955,16 @@ function handleGameKeyDown(event) {
     event.preventDefault();
     return;
   }
+  // Option/Alt+C: the mid cannon. Cmd+Shift+C is the browsers' "inspect element" and never reaches the page.
+  if (playerActive && playerHullType === "destroyer" && event.altKey && !event.shiftKey && !event.metaKey
+    && !event.ctrlKey && event.code === "KeyC") {
+    if (!event.repeat) setBattleStation("cannon-mid");
+    event.preventDefault();
+    return;
+  }
   if (playerActive && playerHullType === "destroyer" && event.shiftKey && !event.repeat
-    && ["KeyC", "KeyF", "KeyB", "KeyS"].includes(event.code)) {
-    setBattleStation({ KeyC: "cannon-aft", KeyF: "flak-aft", KeyB: "cannon-mid-port", KeyS: "cannon-mid-starboard" }[event.code]);
+    && ["KeyC", "KeyF"].includes(event.code)) {
+    setBattleStation({ KeyC: "cannon-aft", KeyF: "flak-aft" }[event.code]);
     event.preventDefault();
     return;
   }
@@ -1842,12 +1860,12 @@ scene.onBeforeRenderObservable.add(() => {
   weaponHeadingHold.occupy("flak", playerActive && flakViewActive && (!crewState || crewState.station === "flak"));
   weaponHeadingHold.occupy("cannon", playerActive && cannonViewActive && (!crewState || crewState.station === "cannon"));
   if (playerActive && flakViewActive && heldFlakDirection !== 0) {
-    weaponHeadingHold.manual("flak");
+    weaponHeadingHold.manual("flak", time);
     cancelWeaponAlignment();
     flakYaw = normalizeAngle(flakYaw + heldFlakDirection * getHeldFlakSpeed(heldFlakStartTime, flakYawFineSpeed, flakYawMediumSpeed, flakYawFastSpeed, flakYawVeryFastSpeed, flakYawMaxSpeed, flakYawExtremeSpeed) * dt);
   }
   if (playerActive && flakViewActive && heldFlakPitchDirection !== 0) {
-    weaponHeadingHold.manual("flak");
+    weaponHeadingHold.manual("flak", time);
     cancelWeaponAlignment();
     flakPitch = clamp(
       flakPitch + heldFlakPitchDirection * getHeldFlakSpeed(heldFlakPitchStartTime, flakPitchFineSpeed, flakPitchMediumSpeed, flakPitchFastSpeed, flakPitchVeryFastSpeed, flakPitchMaxSpeed, flakPitchExtremeSpeed) * dt,
@@ -1856,12 +1874,12 @@ scene.onBeforeRenderObservable.add(() => {
     );
   }
   if (playerActive && cannonViewActive && heldCannonDirection !== 0) {
-    weaponHeadingHold.manual("cannon");
+    weaponHeadingHold.manual("cannon", time);
     cancelWeaponAlignment();
     cannonYaw = normalizeAngle(cannonYaw + heldCannonDirection * getHeldCannonSpeed(heldCannonStartTime, cannonYawFineSpeed, cannonYawExtremeSpeed) * dt);
   }
   if (playerActive && cannonViewActive && heldCannonPitchDirection !== 0) {
-    weaponHeadingHold.manual("cannon");
+    weaponHeadingHold.manual("cannon", time);
     cancelWeaponAlignment();
     cannonPitch = clamp(
       cannonPitch + heldCannonPitchDirection * getHeldCannonSpeed(heldCannonPitchStartTime, cannonPitchFineSpeed, cannonPitchExtremeSpeed) * dt,
@@ -2450,7 +2468,7 @@ function crewCommand(fields) {
   return { playerId, shipId: crewState.shipId, revision: crewState.revision, station: crewState.mount ?? crewState.station, ...fields };
 }
 
-/** "flak" or "cannon" for a gun station (the destroyer's "flak-aft", "cannon-aft", "cannon-mid-port" ... too), else null. */
+/** "flak" or "cannon" for a gun station (the destroyer's "flak-aft", "cannon-aft", "cannon-mid" ... too), else null. */
 function gunStationWeapon(station) {
   if (station === "flak" || String(station ?? "").startsWith("flak-")) return "flak";
   if (station === "cannon" || String(station ?? "").startsWith("cannon-")) return "cannon";
@@ -2465,12 +2483,11 @@ function normalizeCrewView(view) {
 }
 
 // Same as the server's Destroyer.restYaw / restPitch: away from the superstructure. The mid
-// cannons look 45 degrees ahead over their own side; the aft flak is raised a little to clear the aft deckhouse.
+// cannon looks abeam to starboard; the aft flak is raised a little to clear the aft deckhouse.
 // Plain function bodies (no module constant): the models are built before later constants initialise.
 function destroyerGunRestYaw(mount) {
   if (mount === "cannon-aft" || mount === "flak-aft") return Math.PI;
-  if (mount === "cannon-mid-port") return -Math.PI / 4;
-  return mount === "cannon-mid-starboard" ? Math.PI / 4 : 0;
+  return mount === "cannon-mid" ? Math.PI / 2 : 0;
 }
 
 function destroyerGunRestPitch(mount) {
@@ -2478,6 +2495,13 @@ function destroyerGunRestPitch(mount) {
 }
 
 /** Puts the destroyer gun of {@code station} under the flak or cannon controls; the previous one keeps its aim. */
+/** Every destroyer gun on the radar: the two in use as drawn, the others as last aimed. */
+function destroyerRadarGunYaws() {
+  return ["flak", "cannon", ...destroyerExtraGuns].map((station) => station === activeFlakMount ? flakAimDisplay.yaw
+    : station === activeCannonMount ? cannonAimDisplay.yaw
+    : ownGunAims[station]?.yaw ?? destroyerGunRestYaw(station));
+}
+
 function selectPlayerGunMount(station) {
   const weapon = gunStationWeapon(station);
   if (!weapon || !boat?.guns) return;
@@ -2592,6 +2616,7 @@ async function aimFromLookout(weapon) {
 
 async function changeCrewStation(station) {
   if (crewSwitchPending) return;
+  if (isBotCrew() && (station === "bridge" || station === "torpedo")) return;
   crewSwitchPending = true;
   updateBattleStationButtons();
   try {
@@ -2974,10 +2999,10 @@ function holdWeaponWorldHeading(previousHeading, nextHeading) {
   const headingDelta = clamp(getSignedAngularDistance(nextHeading, previousHeading), -weaponHeadingHoldMaxDelta, weaponHeadingHoldMaxDelta);
   if (Math.abs(headingDelta) < 0.00001) return;
 
-  if (flakViewActive && weaponHeadingHold.follows("flak")) {
+  if (flakViewActive && weaponHeadingHold.follows("flak", time)) {
     flakYaw = normalizeAngle(flakYaw - headingDelta);
   }
-  if (cannonViewActive && weaponHeadingHold.follows("cannon")) {
+  if (cannonViewActive && weaponHeadingHold.follows("cannon", time)) {
     cannonYaw = normalizeAngle(cannonYaw - headingDelta);
   }
 }
@@ -3873,6 +3898,7 @@ function alignWeaponsForBridge(mode = "flat") {
   if (!crewState || crewState.station === "flak" || crewState.station === "bridge") weaponHeadingHold.align("flak");
   if (!crewState || crewState.station === "cannon" || crewState.station === "bridge") weaponHeadingHold.align("cannon");
   if (crewState && crewState.station === "bridge") {
+    if (playerHullType === "destroyer") return;
     return alignUnoccupiedCrewWeapons(mode);
   }
   const airDefense = mode === "air-defense";
@@ -4095,7 +4121,10 @@ function updateEngineAudio(force = false) {
 function animateDepthChargeRelease(charge) {
   const own = charge.shipId === playerServerShipId;
   const motion = own ? null : enemyMotions.find(m => m.id === charge.shipId);
-  const model = own ? boat.depthCharges : motion?.boat?.depthCharges;
+  // Lanes 4/5 are the destroyer's second pair of side throwers.
+  const extra = charge.lane >= 4;
+  const owner = own ? boat : motion?.boat;
+  const model = extra ? owner?.extraDepthCharges : owner?.depthCharges;
   if (!model || model.root.isDisposed()) return;
   let animator = depthChargeAnimators.get(model);
   if (!animator) {
@@ -4109,7 +4138,7 @@ function animateDepthChargeRelease(charge) {
       animator.dispose(); activeDepthChargeAnimators.delete(animator);
     });
   }
-  if (animator.fire(charge.lane, getForwardVector(own ? heading : motion.heading).scale(own ? speed : motion.speed || 0), new Vector3(charge.x, 0, charge.z)))
+  if (animator.fire(extra ? charge.lane - 4 : charge.lane, getForwardVector(own ? heading : motion.heading).scale(own ? speed : motion.speed || 0), new Vector3(charge.x, 0, charge.z)))
     activeDepthChargeAnimators.add(animator);
 }
 
@@ -4268,6 +4297,11 @@ function shortestAngleDelta(from, to) {
   return delta;
 }
 
+/** A gun of the own destroyer, which a bot mans while no person stands at it. */
+function destroyerBotGunStation(station) {
+  return playerHullType === "destroyer" && Boolean(gunStationWeapon(station));
+}
+
 function updateBattleStationButtons() {
   bridgeViewButton?.classList.toggle("is-active", !lookoutViewActive && !flakViewActive && !cannonViewActive && !torpedoScopeActive);
   lookoutViewButton?.classList.toggle("is-active", lookoutViewActive);
@@ -4282,12 +4316,18 @@ function updateBattleStationButtons() {
     for (const [station, button] of [["lookout", lookoutViewButton], ["bridge", bridgeViewButton], ["bridge", torpedoAidButton], ["flak", flakViewButton], ["cannon", cannonViewButton],
       ...extraStationButtons.map((extra) => [extra.dataset.station, extra])]) {
       if (!button) continue;
-      const occupant = crewState.members.find(m => m.station === station);
+      // The bot keeps the bridge of its destroyer, shown like a post another person holds.
+      const occupant = station === "bridge" && isBotCrew() ? { name: "Bot", playerId: "bot" }
+        : crewState.members.find(m => m.station === station);
       const occupied = occupant && occupant.playerId !== playerId;
+      // On a destroyer a bot mans every gun nobody stands at; switching there takes it over.
+      const botGunner = !occupant && destroyerBotGunStation(station);
       button.disabled = Boolean(occupied || crewSwitchPending);
       button.classList.toggle("crew-occupied", Boolean(occupied));
-      button.dataset.occupant = occupant?.name ?? "";
-      button.title = occupied ? `Besetzt: ${occupant.name}` : occupant ? "Deine Position" : "Frei";
+      button.classList.toggle("bot-manned", botGunner);
+      button.dataset.occupant = occupant?.name ?? (botGunner ? "Bot" : "");
+      button.title = occupied ? `Besetzt: ${occupant.name}` : occupant ? "Deine Position"
+        : botGunner ? "Bot – übernehmen" : "Frei";
       button.setAttribute("aria-label", `${button.dataset.label ?? (station === "lookout" ? "Ausguck" : station === "bridge" ? "Bruecke" : station === "flak" ? "Flak" : "Kanone")}: ${button.title}`);
     }
     document.body.dataset.crewStation = crewState.mount ?? crewState.station;
@@ -4307,9 +4347,9 @@ function updateBattleStationButtons() {
     torpedoAidButton.classList.toggle("is-disabled", torpedoDisabled);
   }
   updateCannonSightDisplay();
-  const nothingFree = crewState?.station === "bridge" && ["flak", "cannon", "lookout",
-    ...(playerHullType === "destroyer" ? destroyerExtraGuns : [])].every(station =>
-    crewState.members.some(m => m.station === station));
+  // On a destroyer's bridge there is nothing to align: bots man the free guns.
+  const nothingFree = crewState?.station === "bridge" && (playerHullType === "destroyer"
+    || ["flak", "cannon", "lookout"].every(station => crewState.members.some(m => m.station === station)));
   if (alignWeaponsButton) alignWeaponsButton.disabled = !!nothingFree;
   if (alignAirDefenseButton) {
     alignAirDefenseButton.disabled = !!nothingFree;
@@ -6593,7 +6633,7 @@ function updatePlayerList(ships, killsByPlayer = {}) {
   humanShips.forEach((ship) => {
     const row = document.createElement("div");
     const teamClass = `player-list-row-${getTeamDefinition(ship.teamId)?.className ?? "dark"}`;
-    row.className = `player-list-row ${teamClass}${ship.controlledBy === (crewState?.controller ?? playerId) ? " player-list-row-own" : ""}`;
+    row.className = `player-list-row ${teamClass}${isOwnCrewShip(ship) ? " player-list-row-own" : ""}`;
 
     const marker = createPlayerListMarker(ship);
 
@@ -6647,8 +6687,9 @@ function updateKillFeedFromSnapshot(snapshot) {
   ].sort((left, right) => left.t - right.t);
 
   const crewSuccesses = [];
-  const successShipId = crewState?.shipId
-    ?? snapshot.ships?.find(ship => ship.controlledBy === playerId)?.id
+  // The ship you are on now; a sunk ship's slot comes back as a bot whose kills are not yours.
+  const successShipId = snapshot.ships?.find(ship => ship.state === "active" && isOwnCrewShip(ship))?.id
+    ?? crewState?.shipId
     ?? playerServerShipId;
   candidates.forEach((event) => {
     if (killFeedEventIds.has(event.key)) return;
@@ -6660,7 +6701,9 @@ function updateKillFeedFromSnapshot(snapshot) {
     if (killNotificationsInitialized && event.sourceShipId === successShipId) crewSuccesses.push(event);
   });
   killNotificationsInitialized = true;
-  if (crewSuccesses.length) showCrewKillSuccess(crewSuccesses);
+  if (crewSuccesses.length) {
+    showCrewKillSuccess(crewSuccesses);
+  }
 
   if (killFeedEvents.length > killFeedLimit) {
     killFeedEvents = killFeedEvents.slice(0, killFeedLimit);
@@ -6951,9 +6994,9 @@ function updatePlayerTorpedoStock(torpedoesRemaining) {
     : String(playerTorpedoesRemaining);
 }
 
-function createPlayerSpawn(teamShips, currentPlayerId) {
+function createPlayerSpawn(teamShips) {
   const ship =
-    teamShips.find((candidate) => candidate.state === "active" && candidate.controlledBy === currentPlayerId) ??
+    teamShips.find((candidate) => candidate.state === "active" && isOwnCrewShip(candidate)) ??
     teamShips.find((candidate) => candidate.state === "active" && candidate.controlledBy === "bot") ??
     teamShips.find((candidate) => candidate.state === "active") ??
     teamShips[0];
@@ -7090,7 +7133,7 @@ function reconcilePlayerMotionAcknowledgement(snapshot, motion, sentCrew, sentSh
     return false;
   }
   const ship = snapshot.ships?.find(candidate => candidate.id === playerServerShipId);
-  const expectedController = sentCrew?.controller ?? motion.playerId;
+  const expectedController = sentCrew?.controller?.startsWith?.("crew-") ? "bot" : sentCrew?.controller ?? motion.playerId;
   // Destruction/removal belongs to the normal sinking flow, not position validation.
   if (Array.isArray(snapshot.ships) && (!ship || ship.state !== "active"
       || (expectedController && ship.controlledBy !== expectedController))) {
@@ -7332,7 +7375,7 @@ function applyServerGameSnapshot(snapshot) {
     return;
   }
   if (showRoundResult(snapshot)) return;
-  const assignedVehicle = snapshot.ships.find(v => v.controlledBy === (crewState?.controller ?? playerId) && v.state === "active");
+  const assignedVehicle = snapshot.ships.find(v => isOwnCrewShip(v) && v.state === "active");
   if (switchToAssignedVehicle(assignedVehicle)) return;
   const snapshotClientTime = getSnapshotClientTime(snapshot);
   serverShipsById = indexShipsById(snapshot.ships);
@@ -7341,14 +7384,17 @@ function applyServerGameSnapshot(snapshot) {
   }
   pendingCriticalFlakShipHitsByTarget = indexCriticalFlakShipHitsByTarget(snapshot.flakHits);
   pendingCannonShipHitsByTarget = indexCannonShipHitsByTarget(snapshot.flakHits);
-  wreckVisuals.sync(snapshot, crewState?.controller ?? playerId);
+  wreckVisuals.sync(snapshot, isOwnCrewShip);
   const snapshotHudStarted = performanceLoggingEnabled ? performance.now() : 0;
   updateFleetStatus(snapshot.ships, snapshot.destroyedShipsByTeam);
   updatePlayerList(snapshot.ships, snapshot.killsByPlayer);
   updateKillFeedFromSnapshot(snapshot);
   if (performanceLoggingEnabled) projectilePerformance.record("snapshotHudCpuMs", performance.now() - snapshotHudStarted);
 
-  const ownShip = snapshot.ships.find((ship) => ship.controlledBy === (crewState?.controller ?? playerId) && ship.teamId === playerTeamId);
+  // A bot destroyer keeps its id and its bot while it sinks: for its crew only the afloat ship counts,
+  // so the crew sees it go down like any other ship and joins it again once it is back.
+  const ownShip = snapshot.ships.find((ship) => isOwnCrewShip(ship) && ship.teamId === playerTeamId
+    && (!isBotCrew() || ship.state === "active"));
   const previousOwnShip = snapshot.ships.find((ship) => ship.id === playerServerShipId);
   updateSubmarineDetection(snapshot, ownShip);
   explosionEvents.consume(snapshot, playerServerShipId ?? ownShip?.id);
@@ -7426,7 +7472,7 @@ function applyServerGameSnapshot(snapshot) {
     playerServerSnapshotReceived &&
     playerServerShipId &&
     playerDamageState === "active" &&
-    (!previousOwnShip || previousOwnShip.controlledBy !== (crewState?.controller ?? playerId) || previousOwnShip.state !== "active")
+    (!previousOwnShip || !isOwnCrewShip(previousOwnShip) || previousOwnShip.state !== "active")
   ) {
     pendingPlayerServerShip = null;
     document.body.dataset.pendingPlayerShipId = "";
@@ -8601,7 +8647,9 @@ function drawRadarInstrument(canvas, statusElement, playerPosition, radarContact
   if (Number.isFinite(options.bridgeWeaponHeading)) {
     const flakDeployed = !submarineMode || (playerSubmarineDepthState === submarineDepthStates.surface
       && getPlayerEffectiveSubmarineDepthState() === submarineDepthStates.surface);
-    drawRadarWeaponLines(ctx, centerX, centerY, radius, heading, options.bridgeWeaponHeading, boat.bowCannon ? cannonAimDisplay.yaw : null, boat.sternFlak && flakDeployed ? flakAimDisplay.yaw : null);
+    const gunYaws = boat.guns ? destroyerRadarGunYaws()
+      : [boat.bowCannon ? cannonAimDisplay.yaw : null, boat.sternFlak && flakDeployed ? flakAimDisplay.yaw : null];
+    drawRadarWeaponLines(ctx, centerX, centerY, radius, heading, options.bridgeWeaponHeading, ...gunYaws);
   }
   if (Number.isFinite(options.lookoutHeading)) {
     drawRadarFlakLookIndicator(ctx, centerX, centerY, radius, options.lookoutHeading, heading);
@@ -9873,14 +9921,10 @@ function createArmedDestroyer(scene, materials, name, teamMaterials, isPlayer) {
   const forwardFlak = createSternFlak(scene, materials, root, `${name}_fwd`, teamMaterials,
     anchors.forwardFlak.z, isPlayer, { deckY: anchors.forwardFlak.deckY, breechBlock: true });
   forwardFlak.mount.rotation.y = 0;
-  const midCannon = (prefix, side, mount) => {
-    const gun = createBowCannon(scene, materials, root, `${name}_${prefix}`, teamMaterials,
-      anchors.midCannons.z, isPlayer, { deckY: anchors.midCannons.deckY, x: side * anchors.midCannons.x });
-    gun.mount.rotation.y = destroyerGunRestYaw(mount);
-    return gun;
-  };
-  const midCannonPort = midCannon("midp", -1, "cannon-mid-port");
-  const midCannonStarboard = midCannon("mids", 1, "cannon-mid-starboard");
+  // One cannon on the centre line between the funnels, firing over either side.
+  const midCannon = createBowCannon(scene, materials, root, `${name}_mid`, teamMaterials,
+    anchors.midCannon.z, isPlayer, { deckY: anchors.midCannon.deckY });
+  midCannon.mount.rotation.y = destroyerGunRestYaw("cannon-mid");
   const highFlak = createSternFlak(scene, materials, root, `${name}_high`, teamMaterials,
     anchors.highFlak.z, isPlayer, { deckY: anchors.highFlak.deckY, breechBlock: true });
   highFlak.mount.rotation.y = destroyerGunRestYaw("flak-aft");
@@ -9901,7 +9945,7 @@ function createArmedDestroyer(scene, materials, name, teamMaterials, isPlayer) {
   return {
     root,
     anchors,
-    guns: { forwardCannon, forwardFlak, midCannonPort, midCannonStarboard, highFlak, aftCannon },
+    guns: { forwardCannon, forwardFlak, midCannon, highFlak, aftCannon },
     depthCharges: sternAndThrowers,
     extraDepthCharges: secondThrowers
   };
@@ -9948,6 +9992,7 @@ function createEnemyDestroyer(scene, materials, name, teamId) {
     bowCannon: destroyer.guns.forwardCannon,
     sternFlak: destroyer.guns.forwardFlak,
     depthCharges: destroyer.depthCharges,
+    extraDepthCharges: destroyer.extraDepthCharges,
     guns: destroyer.guns
   };
 }
@@ -9957,7 +10002,7 @@ function createDestroyerPreview(scene, materials, parent, playerPosition) {
   const destroyer = createArmedDestroyer(scene, materials, "preview_destroyer",
     getPlayerShipTeamMaterials(materials, teamId), true);
   const { root, anchors } = destroyer;
-  const { forwardCannon, forwardFlak, midCannonPort, midCannonStarboard, highFlak, aftCannon } = destroyer.guns;
+  const { forwardCannon, forwardFlak, midCannon, highFlak, aftCannon } = destroyer.guns;
 
   root.parent = parent;
   const requestedGap = urlParams.has("previewGap") ? Number(urlParams.get("previewGap")) : NaN;
@@ -9966,7 +10011,7 @@ function createDestroyerPreview(scene, materials, parent, playerPosition) {
   return {
     root,
     teamId,
-    guns: { forwardCannon, forwardFlak, midCannonPort, midCannonStarboard, highFlak, aftCannon },
+    guns: { forwardCannon, forwardFlak, midCannon, highFlak, aftCannon },
     bridgeEye() {
       const eye = anchors.bridgeEye;
       return Vector3.TransformCoordinates(new Vector3(eye.x, eye.y, eye.z), root.computeWorldMatrix(true));
@@ -9974,7 +10019,7 @@ function createDestroyerPreview(scene, materials, parent, playerPosition) {
     orbitCenter(focus) {
       const at = root.getAbsolutePosition();
       if (focus === "destroyer") return new Vector3(at.x, 0, at.z);
-      const gun = { fwdFlak: forwardFlak, midCannonPort, midCannonStarboard, highFlak, fwdCannon: forwardCannon, aftCannon }[focus];
+      const gun = { fwdFlak: forwardFlak, midCannon, highFlak, fwdCannon: forwardCannon, aftCannon }[focus];
       if (gun) return gun.mount.getAbsolutePosition().clone().subtract(new Vector3(0, debugOrbitTargetY, 0));
       if (focus === "boat") return new Vector3(playerPosition.x, 0, playerPosition.z);
       return new Vector3((playerPosition.x + at.x) / 2, 0, (playerPosition.z + at.z) / 2);
@@ -11280,6 +11325,7 @@ function firePlayerFlak() {
   }
 
   flakSystem.nextFireTime = time + flakFireCooldownSeconds;
+  weaponHeadingHold.manual("flak", time);
   const spreadShot = createSpreadFlakShot(shot, flakSystem.nextId);
   createFlakProjectile(flakSystem, spreadShot.position, spreadShot.velocity, spreadShot.direction);
   createFlakMuzzleFlash(flakSystem, shot.muzzle, shot.direction);
@@ -11308,6 +11354,7 @@ function firePlayerCannon() {
   }
 
   nextCannonFireTime = time + cannonFireCooldownSeconds;
+  weaponHeadingHold.manual("cannon", time);
   triggerCannonBarrelRecoil(boat.bowCannon, time);
   createCannonProjectile(cannonSystem, shot.position, shot.velocity, shot.direction, {
     renderTerrainImpact: !playerServerShipId
@@ -11344,7 +11391,7 @@ function installScenarioTestHooks() {
         flakFlashes: flakSystem.flashes.length, cannonFlashes: cannonSystem.flashes.length };
     },
     crewMuzzleFlashForTest(weapon = "flak", mount = null) {
-      // With mount ("cannon-aft", "cannon-mid-port" ...) the server names that crew station as the gun that fired.
+      // With mount ("cannon-aft", "cannon-mid" ...) the server names that crew station as the gun that fired.
       createRemoteMuzzleEffectForProjectile({ id: `${weapon}-crew-test`, shipId: playerServerShipId, mount });
       return this.muzzleLightingState();
     },
@@ -11415,7 +11462,7 @@ function installScenarioTestHooks() {
     /** Where fresh cannon smoke and the guns are, along the ship (local z), to tell which gun fired. */
     startShotLogForTest() { shotLogForTest = []; return true; },
     shotLogForTest() { return shotLogForTest; },
-    /** Fires the destroyer gun at {@code station} ("cannon", "cannon-aft", "cannon-mid-port", "flak", "flak-aft" ...). */
+    /** Fires the destroyer gun at {@code station} ("cannon", "cannon-aft", "cannon-mid", "flak", "flak-aft" ...). */
     async fireGunForTest(station, yaw = Math.PI / 2, pitch = 0.08) {
       setBattleStation(station);
       for (let i = 0; i < 40 && ((crewState?.mount ?? crewState?.station) !== station || crewState?.station !== gunStationWeapon(station)); i++) await new Promise(r => setTimeout(r, 100));
@@ -11728,7 +11775,7 @@ function installScenarioTestHooks() {
       };
     },
     weaponHeadingHoldState() {
-      return { flak: weaponHeadingHold.follows("flak"), cannon: weaponHeadingHold.follows("cannon") };
+      return { flak: weaponHeadingHold.follows("flak", time), cannon: weaponHeadingHold.follows("cannon", time) };
     },
     setCannonSightLevelForTest(index) {
       setBattleStation("cannon");
@@ -13217,6 +13264,9 @@ function createCannonMuzzleBlast(system, position, direction, ownShip = true) {
 
 function getLocalProjectileScoutPlaneHit(projectile, weaponType) {
   if (!projectile?.position || !projectile?.previousPosition) return null;
+  // Shells of teammates and bot ships are only shown here; the server scores their hits.
+  // Reporting them would credit their kills to this player.
+  if (projectile.remoteShot) return null;
   const candidates = enemyMotions.filter((motion) => (
     isScoutPlaneMotion(motion) &&
     motion.state === "active" &&
@@ -19830,26 +19880,29 @@ function getShipMovementWaterSafety(position, heading, speedValue, zones) {
   return { isBlocked: false, isShallow: shallowAmount > 0, shallowAmount };
 }
 
+const torpedoBoatNavigationSamples = [
+  { z: 4.9, x: 0 }, { z: 3.2, x: -0.62 }, { z: 3.2, x: 0.62 }, { z: 1.0, x: -0.74 }, { z: 1.0, x: 0.74 },
+  { z: -1.0, x: -0.62 }, { z: -1.0, x: 0.62 }, { z: 0, x: 0 }
+];
+// The longer, broader destroyer hull, bow to quarterdeck (server: NavigationService.DESTROYER_POINTS).
+const destroyerNavigationSamples = [
+  { z: 9.0, x: 0 }, { z: 6.0, x: -0.75 }, { z: 6.0, x: 0.75 }, { z: 3.0, x: -1.0 }, { z: 3.0, x: 1.0 },
+  { z: 0, x: -1.05 }, { z: 0, x: 1.05 }, { z: -3.5, x: -1.0 }, { z: -3.5, x: 1.0 },
+  { z: -6.2, x: -0.7 }, { z: -6.2, x: 0.7 }, { z: 0, x: 0 }
+];
+
 function getShipNavigationSamples(position, heading) {
   const forward = new Vector3(Math.sin(heading), 0, Math.cos(heading));
   const right = new Vector3(Math.cos(heading), 0, -Math.sin(heading));
-  const samples = [
-    { z: 4.9, x: 0 },
-    { z: 3.2, x: -0.62 },
-    { z: 3.2, x: 0.62 },
-    { z: 1.0, x: -0.74 },
-    { z: 1.0, x: 0.74 },
-    { z: -1.0, x: -0.62 },
-    { z: -1.0, x: 0.62 },
-    { z: 0, x: 0 }
-  ];
+  const samples = playerHullType === "destroyer" ? destroyerNavigationSamples : torpedoBoatNavigationSamples;
 
+  // Same probes as the server's NavigationService: model units at the drawn hull scale.
   return samples.map((sample) => ({
     forwardOffset: sample.z,
     sideOffset: sample.x,
     point: position
-      .add(forward.scale(sample.z))
-      .add(right.scale(sample.x))
+      .add(forward.scale(sample.z * torpedoBoatVisualScale))
+      .add(right.scale(sample.x * torpedoBoatVisualScale))
   }));
 }
 
