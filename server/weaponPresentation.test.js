@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { WeaponHeadingHold, WeaponShotEvents, remoteShotFlight } from "../src/weaponPresentation.js";
+import { WeaponHeadingHold, WeaponShotEvents, remoteShotFlight, shellMuzzleOffset, shellMuzzleOffsetWeight,
+  SHELL_MUZZLE_BLEND_SECONDS } from "../src/weaponPresentation.js";
 
 test("alignment disables heading hold until that weapon is manually moved", () => {
   const hold = new WeaponHeadingHold();
@@ -73,4 +74,14 @@ test('a teammate shell flies on the server curve: ballistic, then straight on un
   assert.ok(Math.abs(under.z - (30 + 100 * 0.3)) < 1e-9);
   assert.ok(Math.abs(under.y - entryVy * (0.3 - entry)) < 1e-9);
   assert.ok(Math.abs(under.vy - entryVy) < 1e-12, 'no gravity under water');
+});
+
+test("a teammate's shell leaves the drawn muzzle and settles on the server's path", () => {
+  const offset = shellMuzzleOffset({ x: 1.2, y: 3.5, z: -0.6 }, { x: 0, y: 3.4, z: 0 });
+  assert.deepEqual(offset, { x: 1.2, y: 0.10000000000000009, z: -0.6 });
+  assert.equal(shellMuzzleOffsetWeight(0), 1, "at the muzzle");
+  assert.ok(shellMuzzleOffsetWeight(SHELL_MUZZLE_BLEND_SECONDS / 2) > 0.4 && shellMuzzleOffsetWeight(SHELL_MUZZLE_BLEND_SECONDS / 2) < 0.6);
+  assert.equal(shellMuzzleOffsetWeight(SHELL_MUZZLE_BLEND_SECONDS), 0, "on the server's path, where hits are decided");
+  assert.equal(shellMuzzleOffset({ x: 30, y: 3, z: 0 }, { x: 0, y: 3, z: 0 }), null, "a model far off its ship is not followed");
+  assert.equal(shellMuzzleOffset(null, { x: 0, y: 3, z: 0 }), null);
 });

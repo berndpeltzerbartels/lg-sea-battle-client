@@ -64,13 +64,12 @@ import { WeaponAimDisplay } from "./weaponAimDisplay.js";
 import { advanceSubmarineDepth } from "./submarineDiveMotion.js";
 import { preserveEnvironmentLight, createMuzzleLightRig } from "./muzzleLighting.js";
 import { acquireMuzzleFlash, releaseMuzzleFlash } from "./muzzleFlashPool.js";
-import { nearestFiringGun } from "./firingGun.js";
 import { acquireWeaponLight, releaseWeaponLight } from "./weaponLightPool.js";
 import { updateProjectileScreenVisibility } from "./projectileScreenVisibility.js";
 import { createProjectilePerformance } from "./projectilePerformance.js";
 import { collectScenePerformanceContext } from "./scenePerformanceContext.js";
 import { acquireProjectileVisual, releaseProjectileVisual, advanceProjectileSamples } from "./projectileVisualPool.js";
-import { WeaponHeadingHold, WeaponShotEvents, remoteShotFlight } from "./weaponPresentation.js";
+import { WeaponHeadingHold, WeaponShotEvents, remoteShotFlight, shellMuzzleOffset, shellMuzzleOffsetWeight } from "./weaponPresentation.js";
 import { drawRadarWeaponLines } from "./radarWeaponLines.js";
 import { createFlakShield } from "./flakShield.js";
 import { usesUnderwaterRadar, shipVisibleAtRadarDepth, torpedoVisibleAtRadarDepth, torpedoTargetAtDepth } from "./radarDepthVisibility.js";
@@ -11334,13 +11333,9 @@ function installScenarioTestHooks() {
       return { mode: muzzleLightingMode, slots: muzzleLightRig.snapshot(),
         flakFlashes: flakSystem.flashes.length, cannonFlashes: cannonSystem.flashes.length };
     },
-    crewMuzzleFlashForTest(weapon = "flak", gunName = null) {
-      // With gunName the crewmate's shell starts at that gun of this destroyer, as the server reports it.
-      const start = gunName ? boat.guns?.[gunName]?.mount.getAbsolutePosition() : null;
-      const ship = serverShipsById.get(playerServerShipId);
-      const at = start && ship ? { x: ship.x + start.x - boat.root.position.x, z: ship.z + start.z - boat.root.position.z,
-        vx: 0, vz: 0, firedAt: lastServerSnapshotTime } : {};
-      createRemoteMuzzleEffectForProjectile({ id: `${weapon}-crew-test`, shipId: playerServerShipId, ...at });
+    crewMuzzleFlashForTest(weapon = "flak", mount = null) {
+      // With mount ("cannon-aft", "flak-mid" ...) the server names that crew station as the gun that fired.
+      createRemoteMuzzleEffectForProjectile({ id: `${weapon}-crew-test`, shipId: playerServerShipId, mount });
       return this.muzzleLightingState();
     },
     depthChargeEffects() {
@@ -11408,6 +11403,18 @@ function installScenarioTestHooks() {
       };
     },
     /** Where fresh cannon smoke and the guns are, along the ship (local z), to tell which gun fired. */
+    startShotLogForTest() { shotLogForTest = []; return true; },
+    shotLogForTest() { return shotLogForTest; },
+    /** Fires the destroyer gun at {@code station} ("cannon", "cannon-aft", "flak", "flak-mid", "flak-aft"). */
+    async fireGunForTest(station, yaw = Math.PI / 2, pitch = 0.08) {
+      setBattleStation(station);
+      for (let i = 0; i < 40 && ((crewState?.mount ?? crewState?.station) !== station || crewState?.station !== gunStationWeapon(station)); i++) await new Promise(r => setTimeout(r, 100));
+      await new Promise(r => setTimeout(r, 300));
+      if (gunStationWeapon(station) === "cannon") { cannonYaw = yaw; cannonPitch = pitch; } else { flakYaw = yaw; flakPitch = pitch; }
+      await new Promise(r => setTimeout(r, 800));
+      if (gunStationWeapon(station) === "cannon") { nextCannonFireTime = 0; firePlayerCannon(); return document.body.dataset.cannonFire; }
+      flakSystem.nextFireTime = 0; firePlayerFlak(); return document.body.dataset.flakFire;
+    },
     cannonSmokeForTest() {
       const local = (point) => worldToLocalShipPointWithoutTilt(point).z;
       return {
@@ -13337,6 +13344,16 @@ function updateProjectileLightBudget(system, maxEnabledLights) {
   }
 }
 
+/** Draws the shell on its path, moved toward the drawn muzzle for its first moments; hits use the path. */
+function showShellAtMuzzleOffset(projectile) {
+  projectile.root.position.copyFrom(projectile.position);
+  const offset = projectile.muzzleOffset;
+  if (!offset) return;
+  const weight = shellMuzzleOffsetWeight(projectile.age);
+  if (weight <= 0) { projectile.muzzleOffset = null; return; }
+  projectile.root.position.addInPlaceFromFloats(offset.x * weight, offset.y * weight, offset.z * weight);
+}
+
 function updateFlakSystem(system, dt, now) {
   system.active = system.active.filter((projectile) => {
     if (projectile.disposed) return false;
@@ -13352,7 +13369,7 @@ function updateFlakSystem(system, dt, now) {
     projectile.position.x += projectile.velocity.x * dt;
     projectile.position.y += projectile.velocity.y * dt;
     projectile.position.z += projectile.velocity.z * dt;
-    projectile.root.position.copyFrom(projectile.position);
+    showShellAtMuzzleOffset(projectile);
     projectile.position.subtractToRef(projectile.previousPosition, projectile.direction);
     projectile.direction.normalize();
 
@@ -13365,7 +13382,7 @@ function updateFlakSystem(system, dt, now) {
     const pulse = 0.72 + Math.sin(now * 80 + projectile.age * 13) * 0.18;
     projectile.core.scaling.setAll(getProjectileVisibilityScale(projectile.position, flakProjectileMaxVisualScale));
     projectile.core.visibility = pulse;
-    advanceProjectileSamples(projectile.samplePositions, projectile.position);
+    advanceProjectileSamples(projectile.samplePositions, projectile.root.position);
     projectile.trail.forEach((segment, index) => {
       const sample = projectile.samplePositions[index + 1] ?? projectile.previousPosition;
       segment.position.copyFrom(sample);
@@ -13415,7 +13432,7 @@ function updateCannonSystem(system, dt, now, landZones) {
     projectile.previousPosition.copyFrom(projectile.position);
     projectile.velocity.y -= cannonProjectileGravity * dt;
     projectile.position.addInPlace(projectile.velocity.scale(dt));
-    projectile.root.position.copyFrom(projectile.position);
+    showShellAtMuzzleOffset(projectile);
     projectile.direction = projectile.position.subtract(projectile.previousPosition).normalize();
 
     const planeHit = getLocalProjectileScoutPlaneHit(projectile, "cannon");
@@ -13440,7 +13457,7 @@ function updateCannonSystem(system, dt, now, landZones) {
     const pulse = 0.82 + Math.sin(now * 46 + projectile.age * 11) * 0.1;
     projectile.core.scaling.setAll(getProjectileVisibilityScale(projectile.position, cannonProjectileMaxVisualScale));
     projectile.core.visibility = pulse;
-    advanceProjectileSamples(projectile.samplePositions, projectile.position);
+    advanceProjectileSamples(projectile.samplePositions, projectile.root.position);
     projectile.trail.forEach((segment, index) => {
       const sample = projectile.samplePositions[index + 1] ?? projectile.previousPosition;
       segment.position.copyFrom(sample);
@@ -14362,9 +14379,37 @@ const remoteShotsById = new Map();
 
 // A shot reaches the browser once (weaponShots): it gets its muzzle effect and its shell, which
 // flies here on the server's ballistic curve until its impact, its hit or its lifetime ends it.
+let shotLogForTest = null;
 function handleRemoteWeaponShot(shot) {
-  createRemoteShot(shot);
-  createRemoteMuzzleEffectForProjectile(shot);
+  const visual = createRemoteShot(shot);
+  const muzzle = createRemoteMuzzleEffectForProjectile(shot);
+  // The shooter's start lies a little off the gun drawn here: the shell leaves the drawn muzzle.
+  if (visual) visual.muzzleOffset = shellMuzzleOffset(muzzle, shot);
+  if (shotLogForTest) shotLogForTest.push(describeShotForTest(shot, visual, muzzle));
+}
+
+function describeShotForTest(shot, visual, muzzle) {
+  const cannon = isCannonServerProjectile(shot.id);
+  const motion = enemyMotions.find(candidate => candidate.id === shot.shipId);
+  const own = shot.shipId === playerServerShipId;
+  const model = own ? boat : motion?.boat;
+  const root = model?.root?.getAbsolutePosition();
+  const rel = v => v && root ? { x: +(v.x - root.x).toFixed(2), y: +v.y.toFixed(2), z: +(v.z - root.z).toFixed(2) } : null;
+  const guns = {};
+  Object.entries(destroyerGunMounts).filter(([station]) => gunStationWeapon(station) === (cannon ? "cannon" : "flak"))
+    .forEach(([, name]) => {
+      const gun = model?.guns?.[name];
+      const muzzle = cannon ? getCannonShotFromModel(gun, 0, 0)?.muzzle : getFlakShotFromElevationRoot(gun?.elevationRoot, 0.75, null, Vector3.Zero())?.muzzle;
+      guns[name] = rel(muzzle);
+    });
+  const age = Number.isFinite(lastServerSnapshotTime) ? lastServerSnapshotTime - shot.firedAt : null;
+  const p = visual?.root?.position;
+  const velocity = new Vector3(shot.vx ?? 0, shot.vy ?? 0, shot.vz ?? 0);
+  return { id: shot.id, own, age: age == null ? null : +age.toFixed(3), heading: +(own ? heading : motion?.heading ?? 0).toFixed(3),
+    speed: +(own ? speed : motion?.speed ?? 0).toFixed(2),
+    serverShip: (() => { const s = serverShipsById.get(shot.shipId); return s && root ? { x: +(s.x - root.x).toFixed(2), z: +(s.z - root.z).toFixed(2) } : null; })(),
+    serverStart: rel(new Vector3(shot.x, shot.y, shot.z)), shell: rel(p ? p.subtract(velocity.scale(Math.max(0, age ?? 0))) : null),
+    smoke: rel(muzzle), shown: rel(visual?.root?.position), offset: visual?.muzzleOffset ?? null, mount: shot.mount ?? null, guns };
 }
 
 function createRemoteShot(shot) {
@@ -14411,14 +14456,14 @@ function createRemoteMuzzleEffectForProjectile(snapshot) {
       // A crewmate's gun on this destroyer that is not under this player's controls: it shows the server's aim.
       const shot = cannon ? getCannonShotFromModel(firingGun, heading, speed)
         : getFlakShotFromElevationRoot(firingGun.elevationRoot, playerSternFlakScale, null, getForwardVector(heading).scale(speed));
-      if (!shot) return;
+      if (!shot) return null;
       if (cannon) {
         triggerCannonBarrelRecoil(firingGun, time);
         createCannonMuzzleBlast(cannonSystem, shot.muzzle, shot.direction);
       } else {
         createFlakMuzzleFlash(flakSystem, shot.muzzle, shot.direction);
       }
-      return;
+      return shot.muzzle;
     }
     // Resolve the muzzle from authoritative aim, not the observer's delayed pose.
     const weapon = cannon ? boat.bowCannon : boat.sternFlak;
@@ -14436,17 +14481,17 @@ function createRemoteMuzzleEffectForProjectile(snapshot) {
       weapon.mount.computeWorldMatrix(true);
       weapon.elevationRoot.computeWorldMatrix(true);
     }
-    if (!shot) return;
+    if (!shot) return null;
     if (cannon) {
       triggerCannonBarrelRecoil(boat.bowCannon, time);
       createCannonMuzzleBlast(cannonSystem, shot.muzzle, shot.direction);
     } else {
       createFlakMuzzleFlash(flakSystem, shot.muzzle, shot.direction);
     }
-    return;
+    return shot.muzzle;
   }
   const motion = snapshot?.shipId ? enemyMotions.find((candidate) => candidate.id === snapshot.shipId) : null;
-  if (!motion || motion.id === playerServerShipId || !motion.root?.isEnabled?.()) return;
+  if (!motion || motion.id === playerServerShipId || !motion.root?.isEnabled?.()) return null;
   const isCannonProjectile = isCannonServerProjectile(snapshot.id);
   // A destroyer has several cannons and flak guns: the effect belongs at the gun that fired.
   const remoteGun = firingDestroyerGun(motion.boat, isCannonProjectile ? "cannon" : "flak", snapshot)
@@ -14467,30 +14512,16 @@ function createRemoteMuzzleEffectForProjectile(snapshot) {
   } else {
     createFlakMuzzleFlash(flakSystem, muzzle, direction, false);
   }
+  return shot?.muzzle ?? null;
 }
 
 /**
- * The destroyer gun of {@code weapon} kind that fired {@code snapshot}: the one whose mount lies nearest
- * to the shell's start, measured from the ship, so the model's drawn position does not matter.
- * Null for ships with a single gun of that kind or without a usable start point.
+ * The destroyer gun of {@code weapon} kind that fired {@code snapshot}, by the crew station the server
+ * names in {@code mount}. Null for ships with a single gun of that kind.
  */
 function firingDestroyerGun(boatModel, weapon, snapshot) {
-  if (!boatModel?.guns || !boatModel.root) return null;
-  const ship = serverShipsById.get(snapshot?.shipId);
-  if (!ship || ![snapshot?.x, snapshot?.z, ship.x, ship.z].every(Number.isFinite)) return null;
-  const age = Number.isFinite(snapshot.firedAt) && Number.isFinite(lastServerSnapshotTime)
-    ? Math.max(0, lastServerSnapshotTime - snapshot.firedAt) : 0;
-  const startX = snapshot.x - (Number.isFinite(snapshot.vx) ? snapshot.vx : 0) * age - ship.x;
-  const startZ = snapshot.z - (Number.isFinite(snapshot.vz) ? snapshot.vz : 0) * age - ship.z;
-  const rootPosition = boatModel.root.getAbsolutePosition();
-  const candidates = Object.entries(destroyerGunMounts)
-    .filter(([station, gunName]) => gunStationWeapon(station) === weapon && boatModel.guns[gunName]?.mount)
-    .map(([, gunName]) => {
-      const mount = boatModel.guns[gunName].mount.getAbsolutePosition();
-      return { key: gunName, x: mount.x - rootPosition.x, z: mount.z - rootPosition.z };
-    });
-  const gunName = nearestFiringGun(candidates, startX, startZ);
-  return gunName ? boatModel.guns[gunName] : null;
+  const gunName = gunStationWeapon(snapshot?.mount) === weapon ? destroyerGunMounts[snapshot.mount] : null;
+  return gunName ? boatModel?.guns?.[gunName] ?? null : null;
 }
 
 function getRemoteFlakShot(motion, gun = motion?.boat?.sternFlak) {

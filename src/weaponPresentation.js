@@ -46,3 +46,25 @@ export function remoteShotFlight(shot, age, gravity) {
   const entryVy = vy - gravity * entry, under = age - entry;
   return { x: x0 + vx * age, y: Math.min(0, y0) + entryVy * under, z: z0 + vz * age, vx, vy: entryVy, vz };
 }
+
+/** Seconds over which a teammate's shell moves from the drawn muzzle onto the server's path. */
+export const SHELL_MUZZLE_BLEND_SECONDS = 0.35;
+/** A drawn muzzle farther than this from the server's start is not followed: the shell stays on its path. */
+export const SHELL_MUZZLE_BLEND_MAX_METERS = 4;
+
+/**
+ * The offset that starts a shell at the muzzle this browser draws instead of at the shooter's start,
+ * which lies a little elsewhere on a moving ship. Null when there is nothing to blend.
+ */
+export function shellMuzzleOffset(muzzle, start) {
+  if (![muzzle?.x, muzzle?.y, muzzle?.z, start?.x, start?.y, start?.z].every(Number.isFinite)) return null;
+  const x = muzzle.x - start.x, y = muzzle.y - start.y, z = muzzle.z - start.z;
+  const distance = Math.hypot(x, y, z);
+  return distance > 0.01 && distance <= SHELL_MUZZLE_BLEND_MAX_METERS ? { x, y, z } : null;
+}
+
+/** Share of the muzzle offset still shown after {@code age} seconds of flight: 1 at the muzzle, then easing to 0. */
+export function shellMuzzleOffsetWeight(age) {
+  const t = Math.min(1, Math.max(0, age / SHELL_MUZZLE_BLEND_SECONDS));
+  return 1 - t * t * (3 - 2 * t);
+}
