@@ -45,10 +45,9 @@ import explosionUrl5 from "./assets/audio/explosion-water-3.wav?url";
 import explosionUrl6 from "./assets/audio/explosion-heavy-1.wav?url";
 import explosionUrl7 from "./assets/audio/explosion-rumble-1.wav?url";
 import { createCannonSound } from "./cannonSound.js";
-import cannonSoundUrl from "./assets/audio/cannon-shot-medium.wav?url";
+import cannonSoundUrl from "./assets/audio/cannon-shot-long.wav?url";
 import { createFlakSound } from "./flakSound.js";
 import flakSoundUrl from "./assets/audio/flak-burst-loop.wav?url";
-import flakEndingUrl from "./assets/audio/flak-ending.wav?url";
 import surfaceDieselUrl from "./assets/audio/surface-diesel-loop.wav?url";
 import submarineMotorUrl from "./assets/audio/submarine-electric-motor-distant.wav?url";
 import { createEngineSound } from "./engineSound.js";
@@ -3981,7 +3980,7 @@ function unlockGameAudio() {
     gameAudioOutput.connect(depthChargeAudio.destination);
   }
   sinkingWaterSound ??= createSinkingWaterSound({ context: depthChargeAudio, destination: gameAudioOutput });
-  flakSound ??= createFlakSound({ context: depthChargeAudio, destination: gameAudioOutput, url: flakSoundUrl, endingUrl: flakEndingUrl,
+  flakSound ??= createFlakSound({ context: depthChargeAudio, destination: gameAudioOutput, url: flakSoundUrl,
     report: error => {
       console.warn("[sea-battle] Flakton", error);
       sendClientGameEvent("flak-audio-error", { message: error.message });
@@ -3989,6 +3988,8 @@ function unlockGameAudio() {
   });
   void flakSound.unlock();
   cannonSound ??= createCannonSound({ context: depthChargeAudio, destination: gameAudioOutput, url: cannonSoundUrl,
+    // Bot salvos fire several cannons in a row: each shot slightly different in pitch and level.
+    variation: { rate: .05, gainDb: 1.5 },
     report: error => {
       console.warn("[sea-battle] Kanonenton", error);
       sendClientGameEvent("cannon-audio-error", { message: error.message });

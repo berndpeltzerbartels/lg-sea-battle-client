@@ -355,3 +355,21 @@ Accepted adjustment: motor sample reduced a further 3 dB; motor playback rate no
 # Periscope motor C
 
 `submarine-electric-motor-distant.wav` is the motor-only loop derived from variant A with broadened harmonics. Playback ranges from 0.81x to 1x. The independent fan stays at original pitch and gains approximately 5 dB at periscope depth. At full power the motor is 10 dB below the fan (RMS).
+
+## Flak without recorded ending (2026-12-30)
+
+The airy 1.5-second decay of `flak-ending.wav` sounded wrong at the end of
+every burst, so the ending sample is removed. A burst now holds the loop for
+0.18 s after the last shot and then fades it out linearly over 0.14 s (the
+existing path for loops without `endingUrl`). Chosen by ear from four variants.
+
+## Cannon from the heavy explosion with long decay (2026-12-30)
+
+The previous cannon shot (`cannon-shot-medium.wav`, a dense 110 Hz boom) was
+tiring to hear, especially in bot salvos. Chosen by ear from twelve variants:
+`cannon-shot-long.wav` is `explosion-heavy-1.wav` played at 1.15x (asetrate,
+resampled to 48 kHz), trimmed to 2.8 s with a fade from 0.9 s over 1.9 s,
+-4 dB and a 0.7 peak limiter: about -29 LUFS, 4 dB below the former shot.
+Runtime path, gain 1.6 and voice limits unchanged. Each shot varies pitch by
+up to ±5 % and level by up to ±1.5 dB (`variation` option of
+createCannonSound; explosions do not vary), so salvos never repeat exactly.
