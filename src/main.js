@@ -672,9 +672,12 @@ document.body.dataset.playerHullType = playerHullType;
 // Destroyer guns by crew station. "flak" and "cannon" are the forward guns the torpedo boat
 // stations use; the extra stations swap their gun into boat.sternFlak / boat.bowCannon, so
 // sights, firing and the self-fire lock work unchanged.
-const destroyerGunMounts = { flak: "forwardFlak", cannon: "forwardCannon", "flak-mid": "midFlak", "flak-aft": "highFlak", "cannon-aft": "aftCannon" };
-const destroyerExtraGuns = ["cannon-aft", "flak-aft", "flak-mid"];
-const destroyerGunNamePrefixes = { flak: "fwd", cannon: "fwd", "flak-mid": "mid", "flak-aft": "high", "cannon-aft": "aft" };
+const destroyerGunMounts = { flak: "forwardFlak", cannon: "forwardCannon", "flak-aft": "highFlak", "cannon-aft": "aftCannon",
+  "cannon-mid-port": "midCannonPort", "cannon-mid-starboard": "midCannonStarboard" };
+// Same order as the server's Destroyer.EXTRA_GUNS: the snapshot's extraGunAims follow it.
+const destroyerExtraGuns = ["cannon-aft", "flak-aft", "cannon-mid-port", "cannon-mid-starboard"];
+const destroyerGunNamePrefixes = { flak: "fwd", cannon: "fwd", "flak-aft": "high", "cannon-aft": "aft",
+  "cannon-mid-port": "midp", "cannon-mid-starboard": "mids" };
 let activeFlakMount = "flak";
 let activeCannonMount = "cannon";
 // Last known aim of every own gun (server state); the active guns use flakYaw / cannonYaw.
@@ -942,8 +945,8 @@ function handleGameKeyDown(event) {
     return;
   }
   if (playerActive && playerHullType === "destroyer" && event.shiftKey && !event.repeat
-    && ["KeyC", "KeyF", "KeyG"].includes(event.code)) {
-    setBattleStation({ KeyC: "cannon-aft", KeyF: "flak-aft", KeyG: "flak-mid" }[event.code]);
+    && ["KeyC", "KeyF", "KeyB", "KeyS"].includes(event.code)) {
+    setBattleStation({ KeyC: "cannon-aft", KeyF: "flak-aft", KeyB: "cannon-mid-port", KeyS: "cannon-mid-starboard" }[event.code]);
     event.preventDefault();
     return;
   }
@@ -2447,7 +2450,7 @@ function crewCommand(fields) {
   return { playerId, shipId: crewState.shipId, revision: crewState.revision, station: crewState.mount ?? crewState.station, ...fields };
 }
 
-/** "flak" or "cannon" for a gun station (the destroyer's "flak-mid", "flak-aft", "cannon-aft" too), else null. */
+/** "flak" or "cannon" for a gun station (the destroyer's "flak-aft", "cannon-aft", "cannon-mid-port" ... too), else null. */
 function gunStationWeapon(station) {
   if (station === "flak" || String(station ?? "").startsWith("flak-")) return "flak";
   if (station === "cannon" || String(station ?? "").startsWith("cannon-")) return "cannon";
@@ -2461,16 +2464,17 @@ function normalizeCrewView(view) {
   return { ...view, mount, station: gunStationWeapon(mount) ?? mount };
 }
 
-// Same as the server's Destroyer.restYaw / restPitch: away from the superstructure. The mid flak
-// rests raised, ahead and slightly to starboard, so it would fire over the forward funnel and past the mast.
+// Same as the server's Destroyer.restYaw / restPitch: away from the superstructure. The mid
+// cannons look 45 degrees ahead over their own side; the aft flak is raised a little to clear the aft deckhouse.
 // Plain function bodies (no module constant): the models are built before later constants initialise.
 function destroyerGunRestYaw(mount) {
   if (mount === "cannon-aft" || mount === "flak-aft") return Math.PI;
-  return mount === "flak-mid" ? 0.4 : 0;
+  if (mount === "cannon-mid-port") return -Math.PI / 4;
+  return mount === "cannon-mid-starboard" ? Math.PI / 4 : 0;
 }
 
 function destroyerGunRestPitch(mount) {
-  return mount === "flak-mid" ? 0.75 : 0;
+  return mount === "flak-aft" ? 0.12 : 0;
 }
 
 /** Puts the destroyer gun of {@code station} under the flak or cannon controls; the previous one keeps its aim. */
@@ -3880,9 +3884,9 @@ function alignWeaponsForBridge(mode = "flat") {
   weaponAlignTarget = {
     flakYaw: flakRestYaw,
     flakWorldPitch,
-    // The mid flak keeps its raised rest in both modes: flat it would point at the forward funnel.
-    flakPitch: playerHullType === "destroyer" && activeFlakMount === "flak-mid"
-      ? destroyerGunRestPitch("flak-mid") : flakPitchForWorldPitch(flakRestYaw, flakWorldPitch),
+    // Never below the gun's rest: flat, the aft flak would point into the aft deckhouse.
+    flakPitch: Math.max(playerHullType === "destroyer" ? destroyerGunRestPitch(activeFlakMount) : 0,
+      flakPitchForWorldPitch(flakRestYaw, flakWorldPitch)),
     cannonYaw: cannonRestYaw,
     cannonWorldPitch,
     cannonPitch: cannonPitchForWorldPitch(cannonRestYaw, cannonWorldPitch),
@@ -9869,12 +9873,18 @@ function createArmedDestroyer(scene, materials, name, teamMaterials, isPlayer) {
   const forwardFlak = createSternFlak(scene, materials, root, `${name}_fwd`, teamMaterials,
     anchors.forwardFlak.z, isPlayer, { deckY: anchors.forwardFlak.deckY, breechBlock: true });
   forwardFlak.mount.rotation.y = 0;
-  const midFlak = createSternFlak(scene, materials, root, `${name}_mid`, teamMaterials,
-    anchors.midFlak.z, isPlayer, { deckY: anchors.midFlak.deckY, breechBlock: true });
-  midFlak.mount.rotation.y = destroyerGunRestYaw("flak-mid");
-  if (midFlak.elevationRoot) midFlak.elevationRoot.rotation.x = -destroyerGunRestPitch("flak-mid");
+  const midCannon = (prefix, side, mount) => {
+    const gun = createBowCannon(scene, materials, root, `${name}_${prefix}`, teamMaterials,
+      anchors.midCannons.z, isPlayer, { deckY: anchors.midCannons.deckY, x: side * anchors.midCannons.x });
+    gun.mount.rotation.y = destroyerGunRestYaw(mount);
+    return gun;
+  };
+  const midCannonPort = midCannon("midp", -1, "cannon-mid-port");
+  const midCannonStarboard = midCannon("mids", 1, "cannon-mid-starboard");
   const highFlak = createSternFlak(scene, materials, root, `${name}_high`, teamMaterials,
     anchors.highFlak.z, isPlayer, { deckY: anchors.highFlak.deckY, breechBlock: true });
+  highFlak.mount.rotation.y = destroyerGunRestYaw("flak-aft");
+  if (highFlak.elevationRoot) highFlak.elevationRoot.rotation.x = -destroyerGunRestPitch("flak-aft");
   const aftCannon = createBowCannon(scene, materials, root, `${name}_aft`, teamMaterials,
     anchors.aftCannon.z, isPlayer, { deckY: anchors.aftCannon.deckY });
   aftCannon.mount.rotation.y = Math.PI;
@@ -9891,7 +9901,7 @@ function createArmedDestroyer(scene, materials, name, teamMaterials, isPlayer) {
   return {
     root,
     anchors,
-    guns: { forwardCannon, forwardFlak, midFlak, highFlak, aftCannon },
+    guns: { forwardCannon, forwardFlak, midCannonPort, midCannonStarboard, highFlak, aftCannon },
     depthCharges: sternAndThrowers,
     extraDepthCharges: secondThrowers
   };
@@ -9947,7 +9957,7 @@ function createDestroyerPreview(scene, materials, parent, playerPosition) {
   const destroyer = createArmedDestroyer(scene, materials, "preview_destroyer",
     getPlayerShipTeamMaterials(materials, teamId), true);
   const { root, anchors } = destroyer;
-  const { forwardCannon, forwardFlak, midFlak, highFlak, aftCannon } = destroyer.guns;
+  const { forwardCannon, forwardFlak, midCannonPort, midCannonStarboard, highFlak, aftCannon } = destroyer.guns;
 
   root.parent = parent;
   const requestedGap = urlParams.has("previewGap") ? Number(urlParams.get("previewGap")) : NaN;
@@ -9956,7 +9966,7 @@ function createDestroyerPreview(scene, materials, parent, playerPosition) {
   return {
     root,
     teamId,
-    guns: { forwardCannon, forwardFlak, midFlak, highFlak, aftCannon },
+    guns: { forwardCannon, forwardFlak, midCannonPort, midCannonStarboard, highFlak, aftCannon },
     bridgeEye() {
       const eye = anchors.bridgeEye;
       return Vector3.TransformCoordinates(new Vector3(eye.x, eye.y, eye.z), root.computeWorldMatrix(true));
@@ -9964,7 +9974,7 @@ function createDestroyerPreview(scene, materials, parent, playerPosition) {
     orbitCenter(focus) {
       const at = root.getAbsolutePosition();
       if (focus === "destroyer") return new Vector3(at.x, 0, at.z);
-      const gun = { fwdFlak: forwardFlak, midFlak, highFlak, fwdCannon: forwardCannon, aftCannon }[focus];
+      const gun = { fwdFlak: forwardFlak, midCannonPort, midCannonStarboard, highFlak, fwdCannon: forwardCannon, aftCannon }[focus];
       if (gun) return gun.mount.getAbsolutePosition().clone().subtract(new Vector3(0, debugOrbitTargetY, 0));
       if (focus === "boat") return new Vector3(playerPosition.x, 0, playerPosition.z);
       return new Vector3((playerPosition.x + at.x) / 2, 0, (playerPosition.z + at.z) / 2);
@@ -11334,7 +11344,7 @@ function installScenarioTestHooks() {
         flakFlashes: flakSystem.flashes.length, cannonFlashes: cannonSystem.flashes.length };
     },
     crewMuzzleFlashForTest(weapon = "flak", mount = null) {
-      // With mount ("cannon-aft", "flak-mid" ...) the server names that crew station as the gun that fired.
+      // With mount ("cannon-aft", "cannon-mid-port" ...) the server names that crew station as the gun that fired.
       createRemoteMuzzleEffectForProjectile({ id: `${weapon}-crew-test`, shipId: playerServerShipId, mount });
       return this.muzzleLightingState();
     },
@@ -11405,7 +11415,7 @@ function installScenarioTestHooks() {
     /** Where fresh cannon smoke and the guns are, along the ship (local z), to tell which gun fired. */
     startShotLogForTest() { shotLogForTest = []; return true; },
     shotLogForTest() { return shotLogForTest; },
-    /** Fires the destroyer gun at {@code station} ("cannon", "cannon-aft", "flak", "flak-mid", "flak-aft"). */
+    /** Fires the destroyer gun at {@code station} ("cannon", "cannon-aft", "cannon-mid-port", "flak", "flak-aft" ...). */
     async fireGunForTest(station, yaw = Math.PI / 2, pitch = 0.08) {
       setBattleStation(station);
       for (let i = 0; i < 40 && ((crewState?.mount ?? crewState?.station) !== station || crewState?.station !== gunStationWeapon(station)); i++) await new Promise(r => setTimeout(r, 100));
@@ -18007,12 +18017,14 @@ function createBowCannon(scene, materials, parent, name, teamMaterials, bowZ = 2
   platform.parent = parent;
   platform.position.y = platformY;
   platform.position.z = bowZ;
+  platform.position.x = options.x ?? 0;
   platform.material = deckMaterial;
 
   const mount = new TransformNode(`${name}_cannon_mount`, scene);
   mount.parent = parent;
   mount.position.y = platform.position.y + platformHeight * 0.5;
   mount.position.z = bowZ;
+  mount.position.x = options.x ?? 0;
 
   const turretBase = MeshBuilder.CreateCylinder(`${name}_cannon_turret_base`, {
     diameter: 0.42 * cannonScale,

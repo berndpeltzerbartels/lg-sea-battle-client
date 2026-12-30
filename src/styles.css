@@ -1251,12 +1251,18 @@ body[data-player-hull-type="destroyer"] .battle-station-extra-aft-cannon {
 }
 
 body[data-player-hull-type="destroyer"] .battle-station-extra-high-flak {
-  left: 17%;
+  left: 1%;
   top: 8px;
 }
 
-body[data-player-hull-type="destroyer"] .battle-station-extra-mid-flak {
-  left: 34%;
+/* Bow points right: port is the upper side of the plan, starboard the lower. */
+body[data-player-hull-type="destroyer"] .battle-station-extra-mid-cannon-port {
+  left: 26%;
+  top: 8px;
+}
+
+body[data-player-hull-type="destroyer"] .battle-station-extra-mid-cannon-starboard {
+  left: 26%;
   top: 48px;
 }
 

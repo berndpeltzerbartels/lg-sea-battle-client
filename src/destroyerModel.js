@@ -179,8 +179,9 @@ export function createDestroyerModel(scene, { name = "destroyer", teamMaterials,
     createSideTorpedoTube(`${name}_tube_${side < 0 ? "p" : "s"}`, scene, add, teamMaterials, tubeOpeningMaterial, side, DESTROYER_TUBE.z);
   }
 
-  // Low platform between the funnels, below the funnel casings, for a third flak.
-  const midFlakPodest = house("mid_flak_podest", 0.8, 0.16, 0.78, 0.15);
+  // Low platform between the funnels, below the funnel casings, wide enough for a cannon on
+  // each side; each fires over its own side, the funnels close it fore and aft.
+  const midGunPodest = house("mid_gun_podest", 1.16, 0.16, 0.78, 0.15);
 
   // High flak platform aft of the second funnel.
   const highFlakHouse = house("high_flak_house", 1.0, 0.32, 1.0, -2.12);
@@ -204,7 +205,7 @@ export function createDestroyerModel(scene, { name = "destroyer", teamMaterials,
     anchors: {
       forwardCannon: { z: forwardCannonZ, deckY: getDestroyerDeckY(forwardCannonZ) },
       forwardFlak: { z: forwardFlakZ, deckY: flakPodest.metadata.topY },
-      midFlak: { z: 0.15, deckY: midFlakPodest.metadata.topY },
+      midCannons: { z: 0.15, x: 0.34, deckY: midGunPodest.metadata.topY },
       highFlak: { z: -2.12, deckY: highFlakHouse.metadata.topY },
       aftCannon: { z: -4.3, deckY: aftHouse.metadata.topY },
       sternRackZ: -6.0,
