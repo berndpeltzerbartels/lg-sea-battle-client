@@ -1255,13 +1255,8 @@ body[data-player-hull-type="destroyer"] .battle-station-extra-high-flak {
   top: 8px;
 }
 
-/* Bow points right: port is the upper side of the plan, starboard the lower. */
-body[data-player-hull-type="destroyer"] .battle-station-extra-mid-cannon-port {
-  left: 26%;
-  top: 8px;
-}
-
-body[data-player-hull-type="destroyer"] .battle-station-extra-mid-cannon-starboard {
+/* Bow points right; the mid cannon stands between the funnels. */
+body[data-player-hull-type="destroyer"] .battle-station-extra-mid-cannon {
   left: 26%;
   top: 48px;
 }

@@ -13,6 +13,18 @@ test("alignment disables heading hold until that weapon is manually moved", () =
   assert.equal(hold.follows("cannon"), true);
 });
 
+test("heading hold lasts while the gunner moves or fires, then the gun turns with the ship again", () => {
+  const hold = new WeaponHeadingHold(4);
+  hold.manual("cannon", 10);
+  assert.equal(hold.follows("cannon", 13.9), true);
+  hold.manual("cannon", 13.9); // a shot or another movement extends the hold
+  assert.equal(hold.follows("cannon", 17.5), true);
+  assert.equal(hold.follows("cannon", 18), false, "four seconds without activity");
+  assert.equal(hold.follows("cannon", 18.1), false, "stays off until the gunner acts again");
+  hold.manual("cannon", 20);
+  assert.equal(hold.follows("cannon", 20), true);
+});
+
 test("retained shots emit once without a live projectile and skip the local shooter", () => {
   const events = new WeaponShotEvents();
   const emitted = [];
