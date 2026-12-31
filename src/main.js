@@ -9655,7 +9655,7 @@ function drawRadarShipMarker(ctx, x, y, color, relativeHeading, markerScale = 1)
   ctx.fill();
 }
 
-const radarHullRingExtra = { destroyer: 3.2, freighter: 4.4 };
+const radarHullRingExtra = { destroyer: 3.2, freighter: 7.5 };
 
 // Torpedo boat marker is 12.2 long; the destroyer is clearly longer and slimmer, with a bridge stroke.
 function drawRadarDestroyerMarker(ctx, x, y, color, relativeHeading, markerScale = 1) {
@@ -9684,29 +9684,31 @@ function drawRadarDestroyerMarker(ctx, x, y, color, relativeHeading, markerScale
   ctx.stroke();
 }
 
-// Broad, blunt merchant hull with a square stern.
+// Broad, blunt merchant hull with a square stern: drawn clearly larger than the destroyer (about 1.5 times
+// as long and twice as wide), so the biggest ship on the water reads as such at a glance.
 function drawRadarFreighterMarker(ctx, x, y, color, relativeHeading, markerScale = 1) {
   const toPoint = createRadarMarkerPointMapper(x, y, relativeHeading, markerScale);
   ctx.fillStyle = color;
   ctx.strokeStyle = "rgba(2, 16, 21, 0.86)";
   ctx.lineWidth = clamp(1.3 * markerScale, 0.8, 1.45);
   ctx.beginPath();
-  moveToRadarMarkerPoint(ctx, toPoint, 0, 12.4);
-  lineToRadarMarkerPoint(ctx, toPoint, 3.4, 7.6);
-  lineToRadarMarkerPoint(ctx, toPoint, 3.6, -8.8);
-  lineToRadarMarkerPoint(ctx, toPoint, 3.0, -10.4);
-  lineToRadarMarkerPoint(ctx, toPoint, -3.0, -10.4);
-  lineToRadarMarkerPoint(ctx, toPoint, -3.6, -8.8);
-  lineToRadarMarkerPoint(ctx, toPoint, -3.4, 7.6);
+  moveToRadarMarkerPoint(ctx, toPoint, 0, 15.6);
+  lineToRadarMarkerPoint(ctx, toPoint, 4.6, 9.4);
+  lineToRadarMarkerPoint(ctx, toPoint, 5.0, -10.8);
+  lineToRadarMarkerPoint(ctx, toPoint, 4.2, -13.2);
+  lineToRadarMarkerPoint(ctx, toPoint, -4.2, -13.2);
+  lineToRadarMarkerPoint(ctx, toPoint, -5.0, -10.8);
+  lineToRadarMarkerPoint(ctx, toPoint, -4.6, 9.4);
   ctx.closePath();
   ctx.stroke();
   ctx.fill();
+  // Three cargo hatches across the deck.
   ctx.strokeStyle = "rgba(2, 16, 21, 0.6)";
   ctx.lineWidth = clamp(1.0 * markerScale, 0.65, 1.15);
   ctx.beginPath();
-  for (const z of [4.6, -1.6]) {
-    moveToRadarMarkerPoint(ctx, toPoint, -2.2, z);
-    lineToRadarMarkerPoint(ctx, toPoint, 2.2, z);
+  for (const z of [6.4, 0.6, -5.2]) {
+    moveToRadarMarkerPoint(ctx, toPoint, -3.0, z);
+    lineToRadarMarkerPoint(ctx, toPoint, 3.0, z);
   }
   ctx.stroke();
 }
