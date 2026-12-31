@@ -5348,8 +5348,71 @@ body[data-cannon-view="active"] .weapon-aim-hints {
   pointer-events: auto;
 }
 
-body[data-debug-map="true"] #expandDebugMap {
+body[data-debug-map="true"] #expandDebugMap,
+body[data-debug-map="true"] #closeDebugMap {
   display: block;
+}
+
+.debug-map-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+#closeDebugMap {
+  display: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgb(155 229 223 / 40%);
+  border-radius: 4px;
+  background: #092732;
+  color: #c7f4ef;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+#openDebugMap {
+  display: none;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid rgb(155 229 223 / 40%);
+  border-radius: 4px;
+  background: #092732;
+  color: #c7f4ef;
+  font: 800 11px/1 Inter, Arial, sans-serif;
+  text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* The administrator's normal map carries the way back to the debug map. */
+body.debug-admin:not([data-debug-map="true"]) #openDebugMap {
+  display: block;
+}
+
+/* Low windows hide the map for players; the administrator keeps it, sized like the debug map. */
+@media (max-height: 735px) {
+  body.debug-admin {
+    --map-panel-height: 280px;
+  }
+  body.debug-admin .nav-panel {
+    display: grid !important;
+    --map-canvas-height: 160px;
+  }
+}
+
+/* Drag the debug map by its title bar. */
+body[data-debug-map="true"] .nav-panel {
+  translate: var(--debug-map-dx, 0px) var(--debug-map-dy, 0px);
+}
+
+body[data-debug-map="true"] .map-title {
+  cursor: move;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
 }
 
 body[data-debug-map="true"] .nav-panel {
