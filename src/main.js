@@ -751,7 +751,7 @@ document.body.dataset.sideViewSandbox = String(sideViewSandboxMode);
 document.body.dataset.bridgeViewWidth = bridgeViewWidth.toFixed(2);
 configureVehicleHud();
 installScenarioTestHooks();
-updateFleetStatus(gameState.ships, gameState.destroyedShipsByTeam);
+updateFleetStatus(gameState.ships, gameState.destroyedShipsByTeam, gameState.lossPointsByTeam);
 updatePlayerList(gameState.ships);
 updatePlayerTorpedoStock(playerTorpedoesRemaining);
 setupMapZoomControl(mapZoom);
@@ -1786,7 +1786,7 @@ setupTelegraphDragControl(telegraphScale);
 setupRudderDragControl(document.querySelector(".rudder-gauge"));
 setupMobileFireButton(mobileFireButton);
 setupMobileSwipeControl(canvas);
-updateFleetStatus(gameState.ships, gameState.destroyedShipsByTeam);
+updateFleetStatus(gameState.ships, gameState.destroyedShipsByTeam, gameState.lossPointsByTeam);
 updatePlayerList(gameState.ships, gameState.killsByPlayer);
 updateKillFeedFromSnapshot(gameState);
 updatePlayerTorpedoStock(playerTorpedoesRemaining);
@@ -6694,7 +6694,8 @@ function getFleetCounts(ships) {
   }, Object.fromEntries(teamDefinitions.map((team) => [team.id, 0])));
 }
 
-function updateFleetStatus(ships, destroyedShipsByTeam = {}) {
+// "L" is the colour's losses in points: torpedo boat 1, freighter 2, destroyer and submarine 3.
+function updateFleetStatus(ships, destroyedShipsByTeam = {}, lossPointsByTeam = null) {
   if (!fleetStatusRows) return;
 
   const activeCounts = getFleetCounts(ships);
@@ -6716,13 +6717,17 @@ function updateFleetStatus(ships, destroyedShipsByTeam = {}) {
     const label = document.createElement("span");
     label.textContent = team.label;
 
+    const lossPoints = Number.isFinite(lossPointsByTeam?.[team.id]) ? lossPointsByTeam[team.id] : lost;
     const value = document.createElement("strong");
-    value.textContent = `${active}/${total} L${lost}`;
+    value.textContent = `${active}/${total} L${lossPoints}`;
+    value.title = `${active} von ${total} Schiffen im Einsatz. Verluste: ${lossPoints} Punkte `
+      + "(Torpedoboot 1, Frachter 2, Zerstörer und U-Boot 3)";
 
     row.append(label, value);
     fleetStatusRows.append(row);
     document.body.dataset[`fleet${team.id[0].toUpperCase()}${team.id.slice(1)}`] = `${active}/${total}`;
     document.body.dataset[`fleet${team.id[0].toUpperCase()}${team.id.slice(1)}Lost`] = String(lost);
+    document.body.dataset[`fleet${team.id[0].toUpperCase()}${team.id.slice(1)}LossPoints`] = String(lossPoints);
   });
 }
 
@@ -7502,7 +7507,7 @@ function applyServerGameSnapshot(snapshot) {
   pendingCannonShipHitsByTarget = indexCannonShipHitsByTarget(snapshot.flakHits);
   wreckVisuals.sync(snapshot, isOwnCrewShip);
   const snapshotHudStarted = performanceLoggingEnabled ? performance.now() : 0;
-  updateFleetStatus(snapshot.ships, snapshot.destroyedShipsByTeam);
+  updateFleetStatus(snapshot.ships, snapshot.destroyedShipsByTeam, snapshot.lossPointsByTeam);
   updatePlayerList(snapshot.ships, snapshot.killsByPlayer);
   updateKillFeedFromSnapshot(snapshot);
   if (performanceLoggingEnabled) projectilePerformance.record("snapshotHudCpuMs", performance.now() - snapshotHudStarted);
