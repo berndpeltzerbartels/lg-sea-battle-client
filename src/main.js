@@ -186,6 +186,8 @@ const shipContrastDebug = directSideViewSandboxRequested && urlParams.get("shipC
 const debugMapRequestedByUrl = urlParams.get("debug") === "1";
 const debugMarkersRequestedByUrl = debugMapRequestedByUrl && urlParams.get("markers") === "1";
 let debugMapEnabled = false;
+// World point the debug map shows in its centre once dragged; null follows the own boat.
+let debugMapCenter = null;
 let debugMarkerMapEnabled = false;
 let bigMapEnabled = false;
 document.getElementById("expandDebugMap")?.addEventListener("click", (event) => {
@@ -4726,23 +4728,58 @@ function setupDebugMapTeleport(canvas) {
   });
   canvas.addEventListener("pointerleave", () => { debugMapPointer = null; });
 
+  // Drag to move the map section, click without dragging to teleport, double-click to centre on the boat.
+  // A click teleports only once no second click follows, so a double-click never moves the boat.
+  let pan = null;
+  let pendingTeleport = null;
+  const canvasPoint = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    return { x: (event.clientX - rect.left) * (canvas.clientWidth / rect.width),
+      y: (event.clientY - rect.top) * (canvas.clientHeight / rect.height) };
+  };
   canvas.addEventListener("pointerdown", (event) => {
     if (!debugMapEnabled || event.button !== 0 || !lastMapViewport) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = (event.clientX - rect.left) * (canvas.clientWidth / rect.width);
-    const y = (event.clientY - rect.top) * (canvas.clientHeight / rect.height);
-    const target = mapPointToWorld(x, y, lastMapViewport);
-
-    if (debugMarkerMapEnabled) {
-      addDebugMapMarker(target);
-      teleportPlayerToDebugMapPosition(target);
-      event.stopPropagation();
-      event.preventDefault();
-      return;
-    }
-
-    teleportPlayerToDebugMapPosition(target);
+    const secondClick = pendingTeleport !== null;
+    clearTimeout(pendingTeleport);
+    pendingTeleport = null;
+    const { bounds } = lastMapViewport;
+    pan = { pointerId: event.pointerId, start: canvasPoint(event), secondClick, moved: false,
+      from: { x: (bounds.minX + bounds.maxX) * 0.5, z: (bounds.minZ + bounds.maxZ) * 0.5 } };
+    canvas.setPointerCapture(event.pointerId);
     event.stopPropagation();
+    event.preventDefault();
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!pan || event.pointerId !== pan.pointerId || !lastMapViewport) return;
+    const point = canvasPoint(event);
+    const dx = point.x - pan.start.x, dy = point.y - pan.start.y;
+    if (!pan.moved && Math.hypot(dx, dy) < 4) return;
+    pan.moved = true;
+    debugMapCenter = { x: pan.from.x - dx / lastMapViewport.scale, z: pan.from.z + dy / lastMapViewport.scale };
+    canvas.classList.add("debug-map-panning");
+  });
+  const endPan = (event, cancelled) => {
+    if (!pan || event.pointerId !== pan.pointerId) return;
+    const wasClick = !pan.moved && !pan.secondClick && !cancelled;
+    pan = null;
+    canvas.classList.remove("debug-map-panning");
+    if (!wasClick || !debugMapEnabled || !lastMapViewport) return;
+    const point = canvasPoint(event);
+    const target = mapPointToWorld(point.x, point.y, lastMapViewport);
+    pendingTeleport = setTimeout(() => {
+      pendingTeleport = null;
+      if (!debugMapEnabled) return;
+      if (debugMarkerMapEnabled) addDebugMapMarker(target);
+      teleportPlayerToDebugMapPosition(target);
+    }, 250);
+  };
+  canvas.addEventListener("pointerup", (event) => endPan(event, false));
+  canvas.addEventListener("pointercancel", (event) => endPan(event, true));
+  canvas.addEventListener("dblclick", (event) => {
+    if (!debugMapEnabled) return;
+    clearTimeout(pendingTeleport);
+    pendingTeleport = null;
+    debugMapCenter = null;
     event.preventDefault();
   });
 }
@@ -6562,6 +6599,7 @@ async function openHostSpecialMenu() {
 
 function toggleDebugMap() {
   debugMapEnabled = !debugMapEnabled;
+  debugMapCenter = null;
   if (!debugMapEnabled) {
     debugMarkerMapEnabled = false;
     document.body.classList.remove("debug-map-expanded");
@@ -8380,7 +8418,8 @@ function drawMapInstrument(canvas, playerPosition, landZones, zoomControl, headi
   if (!ctx || width < 2 || height < 2) return;
   const zoomIndex = clamp(Number(zoomControl?.value ?? 1), 0, mapZoomScales.length - 1);
   const zoomScale = mapZoomScales[zoomIndex];
-  const bounds = getCenteredMapBounds(playerPosition, zoomScale, width / height);
+  const mapCenter = debugMapEnabled && debugMapCenter ? debugMapCenter : playerPosition;
+  const bounds = getCenteredMapBounds(mapCenter, zoomScale, width / height);
   const scale = Math.min(width / (bounds.maxX - bounds.minX), height / (bounds.maxZ - bounds.minZ));
   lastMapViewport = { bounds, width, height, scale };
 
@@ -10705,7 +10744,7 @@ function beginEnemySinking(motion, side, time) {
   motion.sinkRollAmount = fromCriticalShipHit ? 1.08 : fromCannonShipHit ? 1.28 : 1.45;
   motion.sinkDuration = fromCriticalShipHit ? 20 : fromCannonShipHit ? 18 : 19;
   if (!motion.submergedSinking) {
-    createGunfireSinkingFoam(torpedoSystem, motion.root.position, motion.heading, motion.sinkDuration);
+    createGunfireSinkingFoam(torpedoSystem, motion.root.position, motion.heading, motion.sinkDuration, motion.vehicleType);
   }
   motion.timers.forEach((timer) => window.clearTimeout(timer));
   motion.timers = [];
@@ -16373,27 +16412,32 @@ function createUnderwaterHitSurfaceFoam(system, position) {
   }
 }
 
-function createGunfireSinkingFoam(system, position, heading, duration) {
+function createGunfireSinkingFoam(system, position, heading, duration, vehicleType = "torpedo-boat") {
+  // A freighter's ring follows its longer, wider hull (bow 8.9, stern -8.4, beam 1.43); otherwise the torpedo-boat ring.
+  const ring = vehicleType === "freighter"
+    ? { halfWidth: 1.75, halfLength: 8.4, centre: 0.25, patches: 20, patchScale: 1.6 }
+    : { halfWidth: 0.95, halfLength: 3.7, centre: 0, patches: 12, patchScale: 1 };
   const forward = getForwardVector(heading);
   const right = getRightVector(heading);
   const effectId = system.nextId++;
-  for (let i = 0; i < 12; i += 1) {
-    const angle = i * Math.PI / 6;
+  const spread = ring.halfWidth / 0.95;
+  for (let i = 0; i < ring.patches; i += 1) {
+    const angle = i * Math.PI * 2 / ring.patches;
     const side = Math.cos(angle);
     const along = Math.sin(angle);
     const patch = createJaggedSurfacePatch(`sinking_foam_${effectId}_${i}`, system.scene,
-      0.5 * torpedoBoatVisualScale, 1.25 * torpedoBoatVisualScale, effectId + i * 17);
+      0.5 * ring.patchScale * torpedoBoatVisualScale, 1.25 * ring.patchScale * torpedoBoatVisualScale, effectId + i * 17);
     patch.parent = system.root;
     patch.material = system.materials.foam;
     patch.position.copyFrom(new Vector3(position.x, 0.065 + i * 0.002, position.z)
-      .add(right.scale(side * 0.95 * torpedoBoatVisualScale))
-      .add(forward.scale(along * 3.7 * torpedoBoatVisualScale)));
+      .add(right.scale(side * ring.halfWidth * torpedoBoatVisualScale))
+      .add(forward.scale((ring.centre + along * ring.halfLength) * torpedoBoatVisualScale)));
     patch.rotation.y = heading;
     system.hitEffects.push({
       mesh: patch, sinkingFoam: true, age: 0, lifetime: duration + 1.5,
       origin: patch.position.clone(),
-      velocity: right.scale(side * 0.8 * torpedoBoatVisualScale)
-        .add(forward.scale(along * 0.35 * torpedoBoatVisualScale)),
+      velocity: right.scale(side * 0.8 * spread * torpedoBoatVisualScale)
+        .add(forward.scale(along * 0.35 * spread * torpedoBoatVisualScale)),
       gravity: 0, baseScale: patch.scaling.clone(), grow: new Vector3(1.1, 0, 0.5), seed: i
     });
   }
