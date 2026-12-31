@@ -6803,7 +6803,8 @@ function updateKillFeedFromSnapshot(snapshot) {
     ...collectKillFeedImpacts((snapshot.depthCharges ?? []).flatMap(c => c.targetShipIds.map(targetShipId =>
       ({ ...c, targetShipId, t: c.explodesAt, reason: "ship-hit" }))), "depth-charge", "Wasserbombe"),
     ...collectKillFeedImpacts(snapshot.flakHits, "flak", (impact) => isCannonServerProjectile(impact?.id) ? "Kanone" : "Flak", () => true),
-    ...collectKillFeedImpacts(snapshot.ramHits, "ram", "Rammen", impact => impact.reason !== "wreck-collision"),
+    // A "wreck-stop" only stops a ship at a sinking hull; it sinks nothing.
+    ...collectKillFeedImpacts(snapshot.ramHits, "ram", "Rammen", impact => impact.reason !== "wreck-collision" && impact.reason !== "wreck-stop"),
     ...collectKillFeedImpacts(snapshot.ramHits, "wreck", "Sinkendes Schiff", impact => impact.reason === "wreck-collision")
   ].sort((left, right) => left.t - right.t);
 
@@ -9369,13 +9370,17 @@ function drawRadarContactMarker(ctx, x, y, team, isPlayer = false, contactHeadin
   } else {
     drawInstrumentMarker(ctx, x, y, color, radius);
   }
-  // Larger hulls get a larger ring, so the size difference reads at a glance.
-  const ringRadius = radius + 3.2 * scaledMarker + (isPlayer ? 0 : (radarHullRingExtra[vehicleType] ?? 0) * scaledMarker);
-  ctx.strokeStyle = ring;
-  ctx.lineWidth = clamp(1.2 * scaledMarker, 0.8, 1.4);
-  ctx.beginPath();
-  ctx.arc(x, y, ringRadius, 0, Math.PI * 2);
-  ctx.stroke();
+  // Contacts drawn as hull shapes need no ring, which would crowd a small radar; only the own marker
+  // and plain dots (no known course) keep one.
+  const shapedContact = !isPlayer && Number.isFinite(contactHeading);
+  if (!shapedContact) {
+    const ringRadius = radius + 3.2 * scaledMarker + (isPlayer ? 0 : (radarHullRingExtra[vehicleType] ?? 0) * scaledMarker);
+    ctx.strokeStyle = ring;
+    ctx.lineWidth = clamp(1.2 * scaledMarker, 0.8, 1.4);
+    ctx.beginPath();
+    ctx.arc(x, y, ringRadius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 
   if (!isPlayer && label) {
     const labelSize = clamp(9 * scaledMarker, 7, 10);
@@ -9638,103 +9643,96 @@ function drawRadarOwnHeadingMarker(ctx, centerX, centerY, monochromeMode = false
   ctx.restore();
 }
 
+// All hull markers share one true length scale: 0.458 marker units per game metre (destroyer 43.2 m ->
+// 19.8 units). True beams would be 2 to 4 pixels and vanish on a small radar, so every beam is drawn as
+// 1 unit plus three quarters of the true one: the order of the widths stays, the narrowest hull keeps
+// about 3 pixels. A thin dark outline keeps the narrow hulls coloured.
 function drawRadarShipMarker(ctx, x, y, color, relativeHeading, markerScale = 1) {
+  // Torpedo boat, 23.6 m by 4.7 m.
   const toPoint = createRadarMarkerPointMapper(x, y, relativeHeading, markerScale);
   ctx.fillStyle = color;
   ctx.strokeStyle = "rgba(2, 16, 21, 0.86)";
-  ctx.lineWidth = clamp(1.3 * markerScale, 0.8, 1.45);
+  ctx.lineWidth = clamp(0.8 * markerScale, 0.5, 0.9);
   ctx.beginPath();
-  moveToRadarMarkerPoint(ctx, toPoint, 0, 7.2);
-  lineToRadarMarkerPoint(ctx, toPoint, 2.5, 2.2);
-  lineToRadarMarkerPoint(ctx, toPoint, 2.3, -5.0);
-  lineToRadarMarkerPoint(ctx, toPoint, 0, -4.2);
-  lineToRadarMarkerPoint(ctx, toPoint, -2.3, -5.0);
-  lineToRadarMarkerPoint(ctx, toPoint, -2.5, 2.2);
+  moveToRadarMarkerPoint(ctx, toPoint, 0, 6.37);
+  lineToRadarMarkerPoint(ctx, toPoint, 1.81, 1.95);
+  lineToRadarMarkerPoint(ctx, toPoint, 1.66, -4.43);
+  lineToRadarMarkerPoint(ctx, toPoint, 0, -3.72);
+  lineToRadarMarkerPoint(ctx, toPoint, -1.66, -4.43);
+  lineToRadarMarkerPoint(ctx, toPoint, -1.81, 1.95);
   ctx.closePath();
   ctx.stroke();
   ctx.fill();
 }
 
-const radarHullRingExtra = { destroyer: 3.2, freighter: 7.5 };
+const radarHullRingExtra = { destroyer: 3.2, freighter: 4.4 };
 
-// Torpedo boat marker is 12.2 long; the destroyer is clearly longer and slimmer, with a bridge stroke.
+// Destroyer, 43.2 m by 6.3 m, at the shared true scale.
 function drawRadarDestroyerMarker(ctx, x, y, color, relativeHeading, markerScale = 1) {
   const toPoint = createRadarMarkerPointMapper(x, y, relativeHeading, markerScale);
   ctx.fillStyle = color;
   ctx.strokeStyle = "rgba(2, 16, 21, 0.86)";
-  ctx.lineWidth = clamp(1.3 * markerScale, 0.8, 1.45);
+  ctx.lineWidth = clamp(0.8 * markerScale, 0.5, 0.9);
   ctx.beginPath();
   moveToRadarMarkerPoint(ctx, toPoint, 0, 11.2);
-  lineToRadarMarkerPoint(ctx, toPoint, 2.3, 5.4);
-  lineToRadarMarkerPoint(ctx, toPoint, 2.5, -6.2);
-  lineToRadarMarkerPoint(ctx, toPoint, 1.7, -8.6);
-  lineToRadarMarkerPoint(ctx, toPoint, -1.7, -8.6);
-  lineToRadarMarkerPoint(ctx, toPoint, -2.5, -6.2);
-  lineToRadarMarkerPoint(ctx, toPoint, -2.3, 5.4);
+  lineToRadarMarkerPoint(ctx, toPoint, 1.92, 5.4);
+  lineToRadarMarkerPoint(ctx, toPoint, 2.09, -6.2);
+  lineToRadarMarkerPoint(ctx, toPoint, 1.41, -8.6);
+  lineToRadarMarkerPoint(ctx, toPoint, -1.41, -8.6);
+  lineToRadarMarkerPoint(ctx, toPoint, -2.09, -6.2);
+  lineToRadarMarkerPoint(ctx, toPoint, -1.92, 5.4);
   ctx.closePath();
   ctx.stroke();
   ctx.fill();
-  ctx.strokeStyle = "rgba(2, 16, 21, 0.7)";
-  ctx.lineWidth = clamp(1.1 * markerScale, 0.7, 1.25);
-  ctx.beginPath();
-  moveToRadarMarkerPoint(ctx, toPoint, -1.4, 4.0);
-  lineToRadarMarkerPoint(ctx, toPoint, 1.4, 4.0);
-  moveToRadarMarkerPoint(ctx, toPoint, 0, 2.6);
-  lineToRadarMarkerPoint(ctx, toPoint, 0, -5.4);
-  ctx.stroke();
 }
 
-// Broad, blunt merchant hull with a square stern: drawn clearly larger than the destroyer (about 1.5 times
-// as long and twice as wide), so the biggest ship on the water reads as such at a glance.
+// The freighter's real hull outline, 51.9 m by 8.6 m, at the shared true scale (1.375 units per hull unit).
+const RADAR_FREIGHTER_OUTLINE = freighterHullSections().map((section) => ({ forward: section.z * 1.375, side: section.topWidth * 0.5 * 1.375 * 1.26 }));
+
 function drawRadarFreighterMarker(ctx, x, y, color, relativeHeading, markerScale = 1) {
   const toPoint = createRadarMarkerPointMapper(x, y, relativeHeading, markerScale);
   ctx.fillStyle = color;
   ctx.strokeStyle = "rgba(2, 16, 21, 0.86)";
-  ctx.lineWidth = clamp(1.3 * markerScale, 0.8, 1.45);
+  ctx.lineWidth = clamp(0.8 * markerScale, 0.5, 0.9);
   ctx.beginPath();
-  moveToRadarMarkerPoint(ctx, toPoint, 0, 15.6);
-  lineToRadarMarkerPoint(ctx, toPoint, 4.6, 9.4);
-  lineToRadarMarkerPoint(ctx, toPoint, 5.0, -10.8);
-  lineToRadarMarkerPoint(ctx, toPoint, 4.2, -13.2);
-  lineToRadarMarkerPoint(ctx, toPoint, -4.2, -13.2);
-  lineToRadarMarkerPoint(ctx, toPoint, -5.0, -10.8);
-  lineToRadarMarkerPoint(ctx, toPoint, -4.6, 9.4);
+  RADAR_FREIGHTER_OUTLINE.forEach((point, index) => {
+    if (index === 0) moveToRadarMarkerPoint(ctx, toPoint, point.side, point.forward);
+    else lineToRadarMarkerPoint(ctx, toPoint, point.side, point.forward);
+  });
+  for (let i = RADAR_FREIGHTER_OUTLINE.length - 1; i >= 0; i--) {
+    const point = RADAR_FREIGHTER_OUTLINE[i];
+    lineToRadarMarkerPoint(ctx, toPoint, -point.side, point.forward);
+  }
   ctx.closePath();
   ctx.stroke();
   ctx.fill();
   // Three cargo hatches across the deck.
-  ctx.strokeStyle = "rgba(2, 16, 21, 0.6)";
-  ctx.lineWidth = clamp(1.0 * markerScale, 0.65, 1.15);
+  ctx.strokeStyle = "rgba(2, 16, 21, 0.5)";
+  ctx.lineWidth = clamp(0.6 * markerScale, 0.4, 0.7);
   ctx.beginPath();
-  for (const z of [6.4, 0.6, -5.2]) {
-    moveToRadarMarkerPoint(ctx, toPoint, -3.0, z);
-    lineToRadarMarkerPoint(ctx, toPoint, 3.0, z);
+  for (const z of [5.2, 0.4, -4.4]) {
+    moveToRadarMarkerPoint(ctx, toPoint, -1.5, z);
+    lineToRadarMarkerPoint(ctx, toPoint, 1.5, z);
   }
   ctx.stroke();
 }
 
 function drawRadarSubmarineMarker(ctx, x, y, color, relativeHeading, markerScale = 1) {
+  // Submarine, 30 m by 3.7 m, at the shared true scale.
   const toPoint = createRadarMarkerPointMapper(x, y, relativeHeading, markerScale);
   ctx.fillStyle = color;
   ctx.strokeStyle = "rgba(2, 16, 21, 0.88)";
-  ctx.lineWidth = clamp(1.15 * markerScale, 0.75, 1.35);
+  ctx.lineWidth = clamp(0.8 * markerScale, 0.5, 0.9);
   ctx.beginPath();
-  moveToRadarMarkerPoint(ctx, toPoint, 0, 8.2);
-  lineToRadarMarkerPoint(ctx, toPoint, 1.35, 4.3);
-  lineToRadarMarkerPoint(ctx, toPoint, 1.15, -4.7);
-  lineToRadarMarkerPoint(ctx, toPoint, 0, -7.7);
-  lineToRadarMarkerPoint(ctx, toPoint, -1.15, -4.7);
-  lineToRadarMarkerPoint(ctx, toPoint, -1.35, 4.3);
+  moveToRadarMarkerPoint(ctx, toPoint, 0, 7.12);
+  lineToRadarMarkerPoint(ctx, toPoint, 1.64, 3.73);
+  lineToRadarMarkerPoint(ctx, toPoint, 1.39, -4.08);
+  lineToRadarMarkerPoint(ctx, toPoint, 0, -6.68);
+  lineToRadarMarkerPoint(ctx, toPoint, -1.39, -4.08);
+  lineToRadarMarkerPoint(ctx, toPoint, -1.64, 3.73);
   ctx.closePath();
   ctx.stroke();
   ctx.fill();
-
-  ctx.strokeStyle = "rgba(2, 16, 21, 0.55)";
-  ctx.lineWidth = clamp(0.75 * markerScale, 0.55, 0.9);
-  ctx.beginPath();
-  moveToRadarMarkerPoint(ctx, toPoint, 0, 3.0);
-  lineToRadarMarkerPoint(ctx, toPoint, 0, -2.6);
-  ctx.stroke();
 }
 
 function drawRadarPlaneMarker(ctx, x, y, color, relativeHeading, markerScale = 1) {
