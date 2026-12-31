@@ -1452,13 +1452,30 @@ body[data-player-vehicle="submarine"] .align-weapons-group {
   line-height: 1;
 }
 
+/* Periscope markings, in one place: lines, scales and lettering use --periscope-ink-rgb,
+   keys and buttons sit on --periscope-glass-rgb. The submarine's periscope is all white,
+   with dark glass behind the keys and a faint dark halo so white stays legible against bright sky. */
+:root {
+  --periscope-ink-rgb: 1 7 8;
+  --periscope-glass-rgb: 255 255 255;
+}
+
+body[data-player-vehicle="submarine"] {
+  --periscope-ink-rgb: 255 255 255;
+  --periscope-glass-rgb: 1 7 8;
+}
+
+body[data-player-vehicle="submarine"] :is(.torpedo-scope, .observation-periscope) {
+  text-shadow: 0 0 2px rgb(1 7 8 / 60%), 0 1px 1px rgb(1 7 8 / 45%);
+}
+
 .torpedo-scope {
-  --periscope-ink: rgb(1 7 8 / 72%);
-  --periscope-ink-strong: rgb(1 7 8 / 82%);
-  --periscope-ink-bold: rgb(1 7 8 / 88%);
-  --periscope-ink-scale: rgb(1 7 8 / 70%);
-  --periscope-ink-soft: rgb(1 7 8 / 52%);
-  --periscope-key-fill: rgb(255 255 255 / 18%);
+  --periscope-ink: rgb(var(--periscope-ink-rgb) / 72%);
+  --periscope-ink-strong: rgb(var(--periscope-ink-rgb) / 82%);
+  --periscope-ink-bold: rgb(var(--periscope-ink-rgb) / 88%);
+  --periscope-ink-scale: rgb(var(--periscope-ink-rgb) / 70%);
+  --periscope-ink-soft: rgb(var(--periscope-ink-rgb) / 52%);
+  --periscope-key-fill: rgb(var(--periscope-glass-rgb) / 18%);
   position: absolute;
   inset: 0;
   z-index: 2;
@@ -1991,12 +2008,12 @@ body[data-cannon-reloading="true"] .cannon-scope-glass::after {
 }
 
 .observation-periscope {
-  --periscope-ink: rgb(1 7 8 / 72%);
-  --periscope-ink-strong: rgb(1 7 8 / 82%);
-  --periscope-ink-bold: rgb(1 7 8 / 88%);
-  --periscope-ink-scale: rgb(1 7 8 / 70%);
-  --periscope-ink-soft: rgb(1 7 8 / 52%);
-  --periscope-key-fill: rgb(255 255 255 / 18%);
+  --periscope-ink: rgb(var(--periscope-ink-rgb) / 72%);
+  --periscope-ink-strong: rgb(var(--periscope-ink-rgb) / 82%);
+  --periscope-ink-bold: rgb(var(--periscope-ink-rgb) / 88%);
+  --periscope-ink-scale: rgb(var(--periscope-ink-rgb) / 70%);
+  --periscope-ink-soft: rgb(var(--periscope-ink-rgb) / 52%);
+  --periscope-key-fill: rgb(var(--periscope-glass-rgb) / 18%);
   position: absolute;
   inset: 0;
   z-index: 2;
@@ -2119,7 +2136,7 @@ body[data-underwater-view="true"][data-player-vehicle="submarine"] .torpedo-scop
   padding: 0 7px;
   border: 1px solid var(--periscope-ink-soft);
   border-radius: 5px;
-  background: rgb(255 255 255 / 8%);
+  background: rgb(var(--periscope-glass-rgb) / 8%);
   color: var(--periscope-ink-strong);
   font: 900 9px/1 Inter, Arial, sans-serif;
   text-transform: uppercase;
@@ -2131,7 +2148,7 @@ body[data-underwater-view="true"][data-player-vehicle="submarine"] .torpedo-scop
 .submarine-periscope-target-panel button.is-active,
 .submarine-periscope-target-panel button.is-aligning {
   border-color: var(--periscope-ink);
-  background: rgb(255 255 255 / 24%);
+  background: rgb(var(--periscope-glass-rgb) / 24%);
   color: var(--periscope-ink-bold);
   box-shadow: 0 0 8px rgb(1 7 8 / 12%);
 }
@@ -2145,7 +2162,7 @@ body[data-underwater-view="true"][data-player-vehicle="submarine"] .torpedo-scop
   padding: 0 3px;
   border: 1px solid currentColor;
   border-radius: 3px;
-  background: rgb(255 255 255 / 12%);
+  background: rgb(var(--periscope-glass-rgb) / 12%);
   color: inherit;
   font: inherit;
 }

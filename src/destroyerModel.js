@@ -70,18 +70,21 @@ export function destroyerLength() {
  */
 // Funnels: taller casings and larger funnels with a dark cap; the server's funnel hit boxes match.
 export const DESTROYER_FUNNEL = { casingHeight: 0.38, top: 0.52, bottom: 0.6, height: 1.05 };
-// Raked stem: the keel rises forward of z 6.3, so the stem leans forward instead of standing upright.
+// Raked stem: one straight line from the forefoot at z 7.104 up to the deck tip, so the stem leans
+// forward evenly (about 30 degrees) without a kink where an upright stem met a sloping forefoot.
 // It changes only the underwater and stem lines; deck, outline and the server's hull stay the same.
-const stemRake = { fromZ: 6.3, lift: 0.75 };
+export const DESTROYER_STEM_RAKE = { fromZ: 7.104, tipGap: 0.02 };
 
-function rakedHullSections() {
+export function rakedHullSections() {
   const sections = destroyerHullSections();
-  const stemZ = sections.at(-1).z;
+  const from = sections.find((section) => section.z === DESTROYER_STEM_RAKE.fromZ);
+  const tip = sections.at(-1);
+  const tipKeel = tip.top - DESTROYER_STEM_RAKE.tipGap;
   return sections.map((section) => {
-    if (section.z <= stemRake.fromZ) return section;
-    const t = (section.z - stemRake.fromZ) / (stemZ - stemRake.fromZ);
-    const keel = section.keel + stemRake.lift * t ** 1.6;
-    return { ...section, keel, chine: Math.max(section.chine, keel + 0.1) };
+    if (section.z <= from.z) return section;
+    const t = (section.z - from.z) / (tip.z - from.z);
+    const keel = from.keel + (tipKeel - from.keel) * t;
+    return { ...section, keel, chine: Math.min(section.top, Math.max(section.chine, keel + 0.1)) };
   });
 }
 
