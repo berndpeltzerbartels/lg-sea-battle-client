@@ -32,6 +32,24 @@ body {
     sans-serif;
 }
 
+/* Wide screens (2:1 and wider, e.g. 3440 x 1440): the instrument column, and with it the radar, grows with
+   the window height (55 % of it) instead of stopping at 520 px, at most a quarter of the width. Tied to the
+   height, the radar takes the same share of the screen on any wide monitor. Notebooks and ordinary
+   monitors never reach 2:1 and keep the column as it was. */
+@media (min-aspect-ratio: 2/1) {
+  html,
+  body {
+    --instrument-panel-width: min(clamp(340px, 55vh, 900px), 24vw, calc(100vh - var(--radar-panel-extra-height) - var(--battle-station-height) - var(--instrument-panel-gap) + 20px));
+    /* The station selection sits higher than --battle-station-height assumes; with the big radar the map
+       gives up 40 px more, so the radar ends above it instead of running under it. */
+    --map-canvas-height: clamp(
+      72px,
+      calc(100vh - var(--instrument-panel-padding) * 2 - var(--radar-size) - var(--radar-panel-extra-height) - var(--battle-station-height) - var(--instrument-panel-gap) * 2 - var(--map-panel-chrome-height) - 40px),
+      220px
+    );
+  }
+}
+
 body.big-map {
   --map-canvas-width: min(70vw, 920px);
   --map-canvas-height: min(48vw, 640px);
