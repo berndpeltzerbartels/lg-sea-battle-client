@@ -182,17 +182,21 @@ function normalizeClientVehicleType(value) {
 }
 
 const shipContrastDebug = directSideViewSandboxRequested && urlParams.get("shipContrast") === "1";
-let debugMapEnabled = urlParams.get("debug") === "1";
-let debugMarkerMapEnabled = debugMapEnabled && urlParams.get("markers") === "1";
-let bigMapEnabled = debugMapEnabled && urlParams.get("bigMap") !== "0";
+// The debug map is the administrator's: ?debug=1 only asks for it, the server decides (see openDebugMapIfAdmin).
+const debugMapRequestedByUrl = urlParams.get("debug") === "1";
+const debugMarkersRequestedByUrl = debugMapRequestedByUrl && urlParams.get("markers") === "1";
+let debugMapEnabled = false;
+let debugMarkerMapEnabled = false;
+let bigMapEnabled = false;
 document.getElementById("expandDebugMap")?.addEventListener("click", (event) => {
   const expanded = document.body.classList.toggle("debug-map-expanded");
   event.currentTarget.setAttribute("aria-expanded", String(expanded));
   const label = expanded ? "Karte verkleinern" : "Karte vergrößern";
   event.currentTarget.setAttribute("aria-label", label);
   event.currentTarget.title = label;
-  event.currentTarget.textContent = expanded ? "\u00d7" : "\u2922";
+  event.currentTarget.textContent = expanded ? "\u2212" : "\u2922";
 });
+setupDebugMapWindow();
 const hideBeachDebug = urlParams.get("hide-beach") === "1";
 document.body.classList.toggle("big-map", bigMapEnabled);
 document.body.dataset.bigMap = String(bigMapEnabled);
@@ -750,9 +754,8 @@ setupMapZoomControl(mapZoom);
 setupDebugMapMarkerPanel();
 setupDebugMapTeleport(mapCanvas);
 updateDebugMapMarkerPanel();
-if (debugMapEnabled) {
-  loadDebugRespawnCandidates();
-}
+// The administrator always keeps the normal map (also in low windows) with a "Debug" button on it.
+refreshDebugAdmin().then(() => { if (debugMapRequestedByUrl) openDebugMapIfAdmin(debugMarkersRequestedByUrl); });
 
 const clientCapability = createClientCapabilitySnapshot(engine, canvas);
 const renderQuality = applyRenderQuality(engine, clientCapability);
@@ -4678,6 +4681,39 @@ function updateObservationPeriscopeZoomDisplay() {
   }
 }
 
+// Debug map as a small window: × switches it off like Shift+Alt+R, 1 (which brings it back),
+// the title bar drags it. The position survives a reload, so the map stays where it was put.
+function setupDebugMapWindow() {
+  const panel = document.querySelector(".nav-panel");
+  const title = panel?.querySelector(".map-title");
+  const stored = (() => { try { return JSON.parse(localStorage.getItem("debugMapWindow") || "{}"); } catch { return {}; } })();
+  let offset = { x: Number(stored.x) || 0, y: Number(stored.y) || 0 };
+  const save = () => { try { localStorage.setItem("debugMapWindow", JSON.stringify(offset)); } catch {} };
+  const apply = () => { panel?.style.setProperty("--debug-map-dx", `${offset.x}px`); panel?.style.setProperty("--debug-map-dy", `${offset.y}px`); };
+  apply();
+  document.getElementById("closeDebugMap")?.addEventListener("click", () => { if (debugMapEnabled) toggleDebugMap(); });
+  document.getElementById("openDebugMap")?.addEventListener("click", () => openDebugMapIfAdmin(false));
+  let drag = null;
+  title?.addEventListener("pointerdown", (event) => {
+    if (!debugMapEnabled || event.button !== 0 || event.target.closest("button")) return;
+    const rect = panel.getBoundingClientRect();
+    drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, from: { ...offset }, rect };
+    title.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  title?.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    // Keep at least the title bar on screen.
+    const dx = clamp(event.clientX - drag.startX, 40 - drag.rect.right, window.innerWidth - 40 - drag.rect.left);
+    const dy = clamp(event.clientY - drag.startY, -drag.rect.top, window.innerHeight - 30 - drag.rect.top);
+    offset = { x: drag.from.x + dx, y: drag.from.y + dy };
+    apply();
+  });
+  const end = (event) => { if (drag && event.pointerId === drag.pointerId) { drag = null; save(); } };
+  title?.addEventListener("pointerup", end);
+  title?.addEventListener("pointercancel", end);
+}
+
 function setupDebugMapTeleport(canvas) {
   if (!canvas) return;
   canvas.addEventListener("pointermove", (event) => {
@@ -6082,6 +6118,7 @@ async function loadDebugWaterPoints() {
     document.body.dataset.debugWaterPoints = String(debugWaterPoints.length);
   } catch (error) {
     debugWaterPointsLoaded = false;
+    setTimeout(() => { if (debugMapEnabled) loadDebugWaterPoints(); }, 3000);
     document.body.dataset.debugWaterPoints = "error";
     console.warn("[sea-battle] water point debug layer unavailable", error);
   }
@@ -6107,6 +6144,7 @@ async function loadDebugRespawnCandidates() {
   } catch (error) {
     debugRespawnCandidatesLoaded = false;
     document.body.dataset.debugRespawnCandidates = "error";
+    setTimeout(() => { if (debugMapEnabled) loadDebugRespawnCandidates(); }, 3000);
     console.warn("[sea-battle] respawn candidate debug layer unavailable", error);
   }
 }
@@ -6465,14 +6503,50 @@ function setupResetGameControl(button) {
     if (!isHostSpecialMenuKey(event) || event.repeat) return;
     event.preventDefault();
     event.stopPropagation();
-    openHostSpecialMenu();
+    openHostSpecialMenu().catch((error) => console.warn("[sea-battle] special menu", error));
   }, { capture: true });
 }
 
-function openHostSpecialMenu() {
+// Only a browser with a valid admin login (MEAK cookie of /admin) gets 204; everyone else 403.
+// The login cookie is sometimes refused for a moment while it is renewed, so a refusal is retried.
+async function isDebugAdmin() {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 400));
+    try {
+      const response = await fetch(gameEndpoint("/game/debug-access"), { credentials: "same-origin", cache: "no-store" });
+      if (response.status === 204) return true;
+    } catch {}
+  }
+  return false;
+}
+
+// Once recognised, the administrator keeps the map and the Debug button for this page: a later refusal
+// only means the next attempt waits for a fresh login; the server still guards the debug data.
+async function refreshDebugAdmin() {
+  const admin = await isDebugAdmin();
+  if (admin) document.body.classList.add("debug-admin");
+  return admin;
+}
+
+async function openDebugMapIfAdmin(withMarkers) {
+  if (!(await refreshDebugAdmin()) || debugMapEnabled) return;
+  if (withMarkers) toggleDebugMarkerMap();
+  else toggleDebugMap();
+}
+
+// For players the shortcut does nothing; the administrator gets the menu.
+async function openHostSpecialMenu() {
+  if (!(await refreshDebugAdmin())) return;
   const debugLabel = debugMapEnabled ? "Debug-Karte aus" : "Debug-Karte an";
   const markerLabel = debugMarkerMapEnabled ? "Marker-Karte aus" : "Marker-Karte an";
-  const choice = window.prompt(`Spezialmenue: 1 = ${debugLabel}, 3 = ${markerLabel}`, "1");
+  let choice;
+  try {
+    choice = window.prompt(`Spezialmenue: 1 = ${debugLabel}, 3 = ${markerLabel}`, "1");
+  } catch {
+    // Browsers without an input dialog (the app's browser pane): the shortcut switches the debug map directly.
+    toggleDebugMap();
+    return;
+  }
   if (choice === null) return;
   const normalized = choice.trim().toLowerCase();
   if (normalized === "1" || normalized === "debug" || normalized === "karte") {
@@ -9176,10 +9250,16 @@ function drawMapShipMarker(ctx, x, y, color, markerHeading, size = 7) {
 
 function drawMapUnitMarker(ctx, x, y, ship, markerHeading) {
   const color = mapShipColor(ship);
-  if (getShipVehicleType(ship) === "scout-plane") {
+  const vehicleType = getShipVehicleType(ship);
+  if (vehicleType === "scout-plane") {
     drawRadarPlaneMarker(ctx, x, y, color, markerHeading);
-  } else if (getShipVehicleType(ship) === "submarine") {
+  } else if (vehicleType === "submarine") {
     drawRadarSubmarineMarker(ctx, x, y, color, markerHeading);
+  } else if (debugMapEnabled && vehicleType === "destroyer") {
+    // Only the hidden debug map tells destroyers and freighters apart; the players' map stays as it was.
+    drawRadarDestroyerMarker(ctx, x, y, color, markerHeading);
+  } else if (debugMapEnabled && vehicleType === "freighter") {
+    drawRadarFreighterMarker(ctx, x, y, color, markerHeading);
   } else {
     drawRadarShipMarker(ctx, x, y, color, markerHeading);
   }
