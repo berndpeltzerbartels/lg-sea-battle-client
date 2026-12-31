@@ -25,6 +25,24 @@ test('gunfire sinking foam has a fixed budget and stays at the surface independe
     assert.equal(effect.lifetime, 8.1);
   }
 });
+
+test('a sinking freighter gets a foam ring along its whole hull', () => {
+  const create = new Function('Vector3', 'getForwardVector', 'getRightVector', 'torpedoBoatVisualScale',
+    'createJaggedSurfacePatch', `${functionSource('createGunfireSinkingFoam')}; return createGunfireSinkingFoam;`)(
+    Vector3, h => new Vector3(Math.sin(h), 0, Math.cos(h)), h => new Vector3(Math.cos(h), 0, -Math.sin(h)),
+    1, () => ({ position: Vector3.Zero(), scaling: Vector3.One(), rotation: {} }));
+  const extent = (type) => {
+    const system = { nextId: 1, materials: { foam: {} }, hitEffects: [], root: {} };
+    create(system, Vector3.Zero(), 0, 6.6, type);
+    const z = system.hitEffects.map(effect => effect.origin.z), x = system.hitEffects.map(effect => effect.origin.x);
+    return { count: system.hitEffects.length, length: Math.max(...z) - Math.min(...z), width: Math.max(...x) - Math.min(...x) };
+  };
+  const boat = extent('torpedo-boat'), freighter = extent('freighter');
+  assert.equal(boat.count, 12);
+  assert.equal(freighter.count, 20);
+  assert.ok(freighter.length > 16 && freighter.length > 2 * boat.length, JSON.stringify(freighter));
+  assert.ok(freighter.width > 1.7 * boat.width, JSON.stringify(freighter));
+});
 test('foam starts once for surface gunfire sinking, including torpedoes, but not submerged wrecks', () => {
   let calls = 0;
   const begin = new Function('submarineWaterlineY', 'createGunfireSinkingFoam', 'torpedoSystem',

@@ -10,3 +10,19 @@ test('already submerged wrecks descend without unrealistically raising an end',(
  const sub={...wreck,ship:{...wreck.ship,y:-19.26,vehicleType:'submarine'}};
  for(let age=0;age<19;age+=.1){const p=wreckPose(sub,age);assert.equal(p.pitch,0);assert.equal(p.roll,0);assert.ok(p.y<=-19.26);}
 });
+
+const tiltedWreck = (ship, sinkSide = 1) => ({ ship: { x: 0, y: 0, z: 0, heading: 0, ...ship }, sinkSide, sinkSeconds: 19, sinkDepth: 39 });
+
+test('a listing freighter wreck starts from its heel and trim and ends on its side', () => {
+  const listing = tiltedWreck({ vehicleType: 'freighter', hullTilt: [20, 6] }, -1);
+  const start = wreckPose(listing, 0);
+  assert.ok(Math.abs(start.roll + 20 * Math.PI / 180) < 1e-9);
+  assert.ok(Math.abs(start.pitch - 6 * Math.PI / 180) < 1e-9);
+  assert.ok(Math.abs(wreckPose(listing, 19).roll + 1.57) < 1e-9);
+});
+
+test('other wrecks keep their old upright start', () => {
+  const boat = wreckPose(tiltedWreck({ vehicleType: 'torpedo-boat' }), 0);
+  assert.equal(boat.roll, .12);
+  assert.equal(boat.pitch, 0);
+});
