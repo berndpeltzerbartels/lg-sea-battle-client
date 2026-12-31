@@ -399,6 +399,8 @@ const torpedoBoatWaterlineY = torpedoBoatModelWaterlineY * torpedoBoatVisualScal
 // Bow wake for the destroyer's longer, wider hull (bow at z 7.8 instead of 3.7).
 const destroyerWakeLengthScale = 2.1;
 const destroyerWakeWidthScale = 1.6;
+const freighterWakeLengthScale = 2.4;
+const freighterWakeWidthScale = 1.9;
 // The destroyer is slower than the torpedo boat: its bow wave is full at its own top speed and
 // larger (boost scales the ribbons), and the stern foam starts at its own, longer stern.
 const destroyerBowWakeFullSpeed = 12.5;
@@ -6646,7 +6648,8 @@ function getEnemyShips(ships, teamId) {
 function getFleetCounts(ships) {
   return ships.reduce((counts, ship) => {
     const teamId = sanitizeTeamId(ship.teamId);
-    if (teamId) {
+    // Warships only: the freighters sail outside the fleet's numbers.
+    if (teamId && ship.vehicleType !== "freighter") {
       counts[teamId] = (counts[teamId] ?? 0) + 1;
     }
     return counts;
@@ -8157,6 +8160,7 @@ function applyServerShipSnapshot(motion, ship) {
   const wakeTestOverrideActive = scenarioTestMode && Number.isFinite(motion.wakeTestOverrideUntil) && time < motion.wakeTestOverrideUntil;
   motion.serverSpeed = !wakeTestOverrideActive && Number.isFinite(ship.speed) ? ship.speed : motion.serverSpeed;
   motion.serverTurnVelocity = Number.isFinite(ship.turnVelocity) ? ship.turnVelocity : motion.serverTurnVelocity;
+  motion.hullTilt = Array.isArray(ship.hullTilt) ? ship.hullTilt : null;
   motion.serverSnapshotTime = time;
   applyRemoteWeaponAim(motion, ship);
   motion.heading = Number.isFinite(ship.heading) ? blendAngle(motion.heading, ship.heading, 0.18) : motion.heading;
@@ -9258,7 +9262,8 @@ function drawMapUnitMarker(ctx, x, y, ship, markerHeading) {
   } else if (debugMapEnabled && vehicleType === "destroyer") {
     // Only the hidden debug map tells destroyers and freighters apart; the players' map stays as it was.
     drawRadarDestroyerMarker(ctx, x, y, color, markerHeading);
-  } else if (debugMapEnabled && vehicleType === "freighter") {
+  } else if (vehicleType === "freighter") {
+    // Everyone sees the freighters as such: their own ones are worth guarding.
     drawRadarFreighterMarker(ctx, x, y, color, markerHeading);
   } else {
     drawRadarShipMarker(ctx, x, y, color, markerHeading);
@@ -9905,14 +9910,15 @@ function createShipDesignation(ship) {
   const number = match ? Number.parseInt(match[1], 10) : 0;
   const base = getTeamDefinition(ship.teamId)?.shipBase ?? 50;
   const vehicleType = getShipHullType(ship);
-  // Z for Zerstörer, S for the torpedo boat (Schnellboot).
-  const prefix = vehicleType === "scout-plane" ? "F" : vehicleType === "submarine" ? "U" : vehicleType === "destroyer" ? "Z" : "S";
+  // Z for Zerstörer, H for the freighter (Handelsschiff), S for the torpedo boat (Schnellboot).
+  const prefix = vehicleType === "scout-plane" ? "F" : vehicleType === "submarine" ? "U" : vehicleType === "destroyer" ? "Z"
+    : vehicleType === "freighter" ? "H" : "S";
   return `${prefix} ${base + number}`;
 }
 
 function createRadarContactLabel(ship) {
   const controlledBy = ship?.controlledBy ?? "bot";
-  if (controlledBy && controlledBy !== "bot") {
+  if (isHumanController(controlledBy)) {
     return getPlayerInitials(controlledBy);
   }
   return createShipDesignation(ship);
@@ -10060,6 +10066,23 @@ function createPlayerDestroyer(scene, materials, name, teamId) {
   };
 }
 
+// Supply freighter of a fleet: no guns, a long slow wake.
+function createEnemyFreighter(scene, materials, name, teamId) {
+  const teamMaterials = getShipTeamMaterials(materials, teamId);
+  const freighter = createFreighterModel(scene, {
+    name,
+    teamMaterials,
+    windowMaterial: getBridgeWindowMaterial(materials, teamMaterials),
+    scale: torpedoBoatVisualScale
+  });
+  const bowWake = createEnemyBowWake(scene, materials, freighter.root, name, {
+    lengthScale: freighterWakeLengthScale,
+    widthScale: freighterWakeWidthScale,
+    hullType: "destroyer"
+  });
+  return { root: freighter.root, bowWake };
+}
+
 function createEnemyDestroyer(scene, materials, name, teamId) {
   const destroyer = createArmedDestroyer(scene, materials, name, getShipTeamMaterials(materials, teamId), false);
   const bowWake = createEnemyBowWake(scene, materials, destroyer.root, name, {
@@ -10202,6 +10225,9 @@ function createRemoteVehicleModel(scene, materials, name, ship) {
   if (getShipHullType(ship) === "destroyer") {
     return createEnemyDestroyer(scene, materials, name, ship.teamId);
   }
+  if (getShipVehicleType(ship) === "freighter") {
+    return createEnemyFreighter(scene, materials, name, ship.teamId);
+  }
   if (getShipVehicleType(ship) === "submarine") {
     const submarine = createSubmarineModel(scene, materials, {
       name,
@@ -10251,6 +10277,7 @@ function getShipHullType(ship) {
 function getShipVehicleType(ship) {
   if (ship?.vehicleType === "scout-plane") return "scout-plane";
   if (ship?.vehicleType === "submarine") return "submarine";
+  if (ship?.vehicleType === "freighter") return "freighter";
   if (shouldRenderBotAsSubmarine(ship)) return "submarine";
   if (ship?.vehicleType === "torpedo-boat") return "torpedo-boat";
   return vehicleTypeFromShipId(ship?.id) ?? "torpedo-boat";
@@ -10479,7 +10506,7 @@ function updateEnemyMotion(motion, dt, time, playerPosition, landZones) {
   motion.root.position.addInPlace(forward.scale(motion.speed * dt));
   updateRemoteSubmarineDiveMotion(motion, dt);
   const waterlineY = getRemoteMotionWaterlineY(motion);
-  const waveMotion = motion.hullType === "destroyer" ? 0 : 1;
+  const waveMotion = motion.hullType === "destroyer" || motion.hullType === "freighter" ? 0 : 1;
   const bobAmplitude = (motion.vehicleType === "submarine"
     ? enemyTorpedoBoatBobAmplitude * getRemoteSubmarineBobbingRatio(motion) * 0.45
     : enemyTorpedoBoatBobAmplitude) * waveMotion;
@@ -10487,10 +10514,11 @@ function updateEnemyMotion(motion, dt, time, playerPosition, landZones) {
   const trimPitch = getTorpedoBoatTrimPitch(motion.speed, motion.hullType);
   const roll = -motion.turnVelocity * 0.42 * (motion.hullType === "destroyer" ? destroyerHeelFactor : 1) + motion.rollImpulse + Math.sin(time * 1.4) * 0.01 * waveMotion;
   const seaMotion = getRemoteSubmarineBobbingRatio(motion);
+  const tilt = updateRemoteHullTilt(motion, dt);
   motion.root.rotationQuaternion = Quaternion.FromEulerAngles(
-    (trimPitch + Math.sin(time * 1.9 + 0.8) * 0.015 * waveMotion) * seaMotion,
+    (trimPitch + Math.sin(time * 1.9 + 0.8) * 0.015 * waveMotion) * seaMotion + tilt.pitch,
     motion.heading,
-    roll * seaMotion
+    roll * seaMotion + tilt.roll
   );
   const submarineWakeExposure = motion.vehicleType === "submarine"
     ? getSubmarineWakeExposureRatio(motion.depthOffset ?? 0)
@@ -10536,7 +10564,7 @@ function updateServerEnemyMotion(motion, dt, time) {
   } else {
     updateRemoteSubmarineDiveMotion(motion, dt);
     const waterlineY = getRemoteMotionWaterlineY(motion);
-    const waveMotion = motion.hullType === "destroyer" ? 0 : 1;
+    const waveMotion = motion.hullType === "destroyer" || motion.hullType === "freighter" ? 0 : 1;
     const bobAmplitude = (motion.vehicleType === "submarine"
       ? enemyTorpedoBoatBobAmplitude * getRemoteSubmarineBobbingRatio(motion) * 0.45
       : enemyTorpedoBoatBobAmplitude) * waveMotion;
@@ -10544,10 +10572,11 @@ function updateServerEnemyMotion(motion, dt, time) {
     const trimPitch = getTorpedoBoatTrimPitch(motion.speed, motion.hullType);
     const roll = Math.sin(time * 1.4) * 0.01 * waveMotion;
     const seaMotion = getRemoteSubmarineBobbingRatio(motion);
+    const tilt = updateRemoteHullTilt(motion, dt);
     motion.root.rotationQuaternion = Quaternion.FromEulerAngles(
-      (trimPitch + Math.sin(time * 1.9 + 0.8) * 0.015 * waveMotion) * seaMotion,
+      (trimPitch + Math.sin(time * 1.9 + 0.8) * 0.015 * waveMotion) * seaMotion + tilt.pitch,
       motion.heading,
-      roll * seaMotion
+      roll * seaMotion + tilt.roll
     );
     const submarineWakeExposure = motion.vehicleType === "submarine"
       ? getSubmarineWakeExposureRatio(motion.depthOffset ?? 0)
@@ -10642,6 +10671,20 @@ function updateEnemyHelmTowardTarget(motion, playerPosition, landZones, time) {
   }
 }
 
+/**
+ * The list and trim the server reports after shell hits ([heel, trim] in degrees), eased in.
+ * Positive heel puts the starboard side down, positive trim the bow.
+ */
+function updateRemoteHullTilt(motion, dt) {
+  const target = motion.hullTilt;
+  const heel = Number.isFinite(target?.[0]) ? target[0] : 0;
+  const trim = Number.isFinite(target?.[1]) ? target[1] : 0;
+  const ease = Math.min(1, dt * 0.9);
+  motion.tiltRoll = (motion.tiltRoll ?? 0) + (-heel * Math.PI / 180 - (motion.tiltRoll ?? 0)) * ease;
+  motion.tiltPitch = (motion.tiltPitch ?? 0) + (trim * Math.PI / 180 - (motion.tiltPitch ?? 0)) * ease;
+  return { roll: motion.tiltRoll, pitch: motion.tiltPitch };
+}
+
 function beginEnemySinking(motion, side, time) {
   if (motion.state !== "active" && motion.state !== "ship-critical-hit" && motion.state !== "ship-cannon-hit") return;
 
@@ -10649,13 +10692,16 @@ function beginEnemySinking(motion, side, time) {
   const fromCannonShipHit = motion.state === "ship-cannon-hit";
   motion.state = "sinking";
   motion.sinkAge = 0;
-  motion.sinkSide = side || -1;
+  // A listing freighter goes down over the side it already lies on (positive heel: starboard down).
+  const heel = motion.hullType === "freighter" ? (motion.hullTilt?.[0] ?? 0) : 0;
+  motion.sinkSide = Math.abs(heel) >= 1 ? -Math.sign(heel) : side || -1;
   motion.sinkStartY = motion.root.position.y;
   motion.submergedSinking = motion.vehicleType === "submarine" && motion.sinkStartY < submarineWaterlineY - 0.1;
   motion.engineOrder = 0;
   motion.rudder = 0;
   motion.rollImpulse = motion.sinkSide * (fromCriticalShipHit ? 0.06 : fromCannonShipHit ? 0.12 : 0.5);
-  motion.sinkRollStart = fromCriticalShipHit ? 0.0 : fromCannonShipHit ? 0.03 : 0.12;
+  motion.sinkRollStart = Math.abs(heel) >= 1 ? Math.abs(heel) * Math.PI / 180
+    : fromCriticalShipHit ? 0.0 : fromCannonShipHit ? 0.03 : 0.12;
   motion.sinkRollAmount = fromCriticalShipHit ? 1.08 : fromCannonShipHit ? 1.28 : 1.45;
   motion.sinkDuration = fromCriticalShipHit ? 20 : fromCannonShipHit ? 18 : 19;
   if (!motion.submergedSinking) {
@@ -11282,7 +11328,7 @@ function wakeRowVisibility(strength, row) {
 function getTorpedoBoatTrimPitch(speedValue, hullType = "torpedo-boat") {
   const forwardSpeed = Math.max(0, speedValue);
   // The heavy destroyer hardly lifts its bow at speed.
-  const hullFactor = hullType === "destroyer" ? destroyerTrimFactor : 1;
+  const hullFactor = hullType === "destroyer" ? destroyerTrimFactor : hullType === "freighter" ? 0 : 1;
   return -smoothstep(torpedoBoatTrimStartSpeed, torpedoBoatTrimFullSpeed, forwardSpeed) * Math.abs(torpedoBoatMaxTrimPitch) * hullFactor;
 }
 
