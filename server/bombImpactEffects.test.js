@@ -13,8 +13,8 @@ function fixture() {
   const torpedoes = { hits: 0 };
   const explosions = [];
   const render = new Function('bombSystem', 'torpedoSystem', 'Vector3',
-    'notifyOwnWeaponImpact', 'createHitChurn', 'createBombWaterSplash', 'createBombShipExplosion', `${fn}; return renderServerBombImpacts;`)(
-    bombs, torpedoes, Vector3, () => {},
+    'createHitChurn', 'createBombWaterSplash', 'createBombShipExplosion', `${fn}; return renderServerBombImpacts;`)(
+    bombs, torpedoes, Vector3,
     (_, position, heading, scale) => effects.push({ position, heading, scale }),
     (_, position, heading) => effects.push({ position, heading, splash: true }),
     (impact, position) => explosions.push({ id: impact.id, position }));

@@ -36,6 +36,7 @@ import torpedoEngineUrl from "./assets/audio/torpedo-engine-loop.wav?url";
 import { createAircraftSound } from "./aircraftSound.js";
 import aircraftEngineUrl from "./assets/audio/aircraft-engine-loop.wav?url";
 import { createExplosionEvents } from "./explosionEvents.js";
+import { lossFeedLabels, lossMessage } from "./shipLosses.js";
 import explosionUrl0 from "./assets/audio/explosion-impact-1.wav?url";
 import explosionUrl1 from "./assets/audio/explosion-impact-2.wav?url";
 import explosionUrl2 from "./assets/audio/explosion-impact-3.wav?url";
@@ -353,10 +354,10 @@ const submarinePeriscopeLiftSpeed = 0.55;
 const submarineWakeFadeStartDepth = 0.42;
 const submarineWakeFadeEndDepth = 0.95;
 const teamDefinitions = [
-  { id: "light", label: "Light", className: "light", shipBase: 50 },
-  { id: "dark", label: "Dark", className: "dark", shipBase: 80 },
-  { id: "green", label: "Green", className: "green", shipBase: 110 },
-  { id: "sand", label: "Sand", className: "sand", shipBase: 140 }
+  { id: "light", label: "Light", className: "light" },
+  { id: "dark", label: "Dark", className: "dark" },
+  { id: "green", label: "Green", className: "green" },
+  { id: "sand", label: "Sand", className: "sand" }
 ];
 const legacyTeamAliases = new Map([
   ["blue", "light"],
@@ -699,6 +700,8 @@ if (sideViewSandboxMode) {
   scene.fogMode = Scene.FOGMODE_NONE;
 }
 const playerId = playerLogin.playerId;
+// Every person in the game from the server, independent of ships (see updatePlayerList).
+let playerRoster = [];
 let crewState = normalizeCrewView(initialCrewView);
 
 /** Aboard the colour's bot destroyer the bot steers: the crew's ship is known by its id, its controller is "bot". */
@@ -752,7 +755,7 @@ document.body.dataset.bridgeViewWidth = bridgeViewWidth.toFixed(2);
 configureVehicleHud();
 installScenarioTestHooks();
 updateFleetStatus(gameState.ships, gameState.destroyedShipsByTeam, gameState.lossPointsByTeam);
-updatePlayerList(gameState.ships);
+updatePlayerList(playerRoster);
 updatePlayerTorpedoStock(playerTorpedoesRemaining);
 setupMapZoomControl(mapZoom);
 setupDebugMapMarkerPanel();
@@ -1471,7 +1474,6 @@ let flakHitAlertUntil = 0;
 let damageNotificationIds = new Set();
 let killFeedEventIds = new Set();
 let killFeedEvents = [];
-let killFeedShipLabels = new Map();
 let nextKillFeedNumber = 1;
 let killNotificationsInitialized = false;
 let killSuccessTimer = null;
@@ -1681,6 +1683,9 @@ setupSubmarineDepthControl(submarineSurfaceButton);
 setupSubmarineDepthControl(submarineDiveButton);
 setupSubmarinePeriscopeModeControls();
 setupSideViewCameraTuner();
+// The server names every ship once ("Z 91") and never renames it; the client only remembers the name,
+// so a ship out of sight or sunk keeps it. Nothing here works a name out of the id or the type.
+const shipDesignationsById = new Map();
 let serverShipsById = indexShipsById(gameState.ships);
 let serverClockOffset = Number.isFinite(gameState.t) ? -gameState.t : null;
 let lastServerSnapshotTime = Number.isFinite(gameState.t) ? gameState.t : null;
@@ -1787,7 +1792,7 @@ setupRudderDragControl(document.querySelector(".rudder-gauge"));
 setupMobileFireButton(mobileFireButton);
 setupMobileSwipeControl(canvas);
 updateFleetStatus(gameState.ships, gameState.destroyedShipsByTeam, gameState.lossPointsByTeam);
-updatePlayerList(gameState.ships, gameState.killsByPlayer);
+updatePlayerList(playerRoster, gameState.killsByPlayer);
 updateKillFeedFromSnapshot(gameState);
 updatePlayerTorpedoStock(playerTorpedoesRemaining);
 enemyMotions
@@ -6732,18 +6737,23 @@ function updateFleetStatus(ships, destroyedShipsByTeam = {}, lossPointsByTeam = 
   });
 }
 
-function updatePlayerList(ships, killsByPlayer = {}) {
-  if (!playerListRows || !Array.isArray(ships)) return;
+const playerStationLabels = {
+  bridge: "Kapitän", cannon: "Kanone", flak: "Flak", lookout: "Ausguck",
+  "cannon-aft": "Kanone achtern", "cannon-mid": "Kanone mittschiffs", "flak-aft": "Flak achtern"
+};
 
-  const humanShips = ships
-    .filter((ship) => isHumanController(ship.controlledBy))
-    .sort((left, right) => {
-      if (left.teamId !== right.teamId) return left.teamId.localeCompare(right.teamId);
-      return getPlayerInitialsFromId(left.controlledBy).localeCompare(getPlayerInitialsFromId(right.controlledBy));
-    });
+// The people in the game as the server lists them. Being sunk does not take anyone off the list: the row
+// shows the lost ship and "gesunken" until the player is aboard again. Leaving the game does.
+function updatePlayerList(roster, killsByPlayer = {}) {
+  if (!playerListRows || !Array.isArray(roster)) return;
+
+  const people = [...roster].sort((left, right) => {
+    if (left.teamId !== right.teamId) return String(left.teamId).localeCompare(String(right.teamId));
+    return String(left.alias).localeCompare(String(right.alias));
+  });
 
   playerListRows.innerHTML = "";
-  if (humanShips.length === 0) {
+  if (people.length === 0) {
     const empty = document.createElement("div");
     empty.className = "player-list-empty";
     empty.textContent = "No players";
@@ -6752,27 +6762,32 @@ function updatePlayerList(ships, killsByPlayer = {}) {
     return;
   }
 
-  humanShips.forEach((ship) => {
+  people.forEach((person) => {
+    const ship = person.state === "active" ? serverShipsById.get(person.shipId) : null;
     const row = document.createElement("div");
-    const teamClass = `player-list-row-${getTeamDefinition(ship.teamId)?.className ?? "dark"}`;
-    row.className = `player-list-row ${teamClass}${isOwnCrewShip(ship) ? " player-list-row-own" : ""}`;
+    const teamClass = `player-list-row-${getTeamDefinition(person.teamId)?.className ?? "dark"}`;
+    row.className = `player-list-row ${teamClass}${person.playerId === playerId ? " player-list-row-own" : ""}`
+      + (person.state === "active" ? "" : " player-list-row-away");
+    row.dataset.playerState = person.state;
+    const station = playerStationLabels[person.station] ?? person.station ?? "";
+    row.title = [person.name, station, person.designation].filter(Boolean).join(" · ");
 
-    const marker = createPlayerListMarker(ship);
+    const marker = createPlayerListMarker(ship ?? { teamId: person.teamId, controlledBy: person.playerId });
 
     const initials = document.createElement("strong");
-    initials.textContent = getPlayerInitialsFromId(ship.controlledBy);
+    initials.textContent = person.alias;
 
     const shipLabel = document.createElement("span");
-    shipLabel.textContent = createShipDesignation(ship);
+    shipLabel.textContent = person.designation ?? "–";
 
     const kills = document.createElement("span");
     kills.className = "player-list-kills";
-    kills.textContent = String(Number.isFinite(killsByPlayer?.[ship.controlledBy]) ? killsByPlayer[ship.controlledBy] : 0);
+    kills.textContent = String(Number.isFinite(killsByPlayer?.[person.playerId]) ? killsByPlayer[person.playerId] : 0);
 
     const bearing = document.createElement("span");
     bearing.className = "player-list-bearing";
     bearing.title = "Bearing";
-    const relativeBearing = getRelativeBearingToShip(ship);
+    const relativeBearing = ship ? getRelativeBearingToShip(ship) : null;
     if (Number.isFinite(relativeBearing)) {
       bearing.style.setProperty("--bearing", `${relativeBearing}rad`);
     } else {
@@ -6780,13 +6795,13 @@ function updatePlayerList(ships, killsByPlayer = {}) {
     }
 
     const sector = document.createElement("small");
-    sector.textContent = formatMapSector(ship);
+    sector.textContent = ship ? formatMapSector(ship) : person.state === "sunk" ? "gesunken" : "wartet";
 
     row.append(marker, initials, shipLabel, kills, bearing, sector);
     playerListRows.append(row);
   });
 
-  document.body.dataset.humanPlayers = String(humanShips.length);
+  document.body.dataset.humanPlayers = String(people.length);
 }
 
 function createPlayerListMarker(ship) {
@@ -6795,19 +6810,29 @@ function createPlayerListMarker(ship) {
   return marker;
 }
 
+function rosterPeople() {
+  return new Map(playerRoster.map((person) => [person.playerId, person]));
+}
+
+// One report per lost ship from the server, with cause and people; nothing is guessed from impacts.
 function updateKillFeedFromSnapshot(snapshot) {
   if (!killFeedRows || !snapshot) return;
-  rememberKillFeedShipLabels(snapshot.ships);
-  const candidates = [
-    ...collectKillFeedImpacts(snapshot.torpedoImpacts, "torpedo", "Torpedo"),
-    ...collectKillFeedImpacts(snapshot.bombImpacts, "bomb", "Bomben"),
-    ...collectKillFeedImpacts((snapshot.depthCharges ?? []).flatMap(c => c.targetShipIds.map(targetShipId =>
-      ({ ...c, targetShipId, t: c.explodesAt, reason: "ship-hit" }))), "depth-charge", "Wasserbombe"),
-    ...collectKillFeedImpacts(snapshot.flakHits, "flak", (impact) => isCannonServerProjectile(impact?.id) ? "Kanone" : "Flak", () => true),
-    // A "wreck-stop" only stops a ship at a sinking hull; it sinks nothing.
-    ...collectKillFeedImpacts(snapshot.ramHits, "ram", "Rammen", impact => impact.reason !== "wreck-collision" && impact.reason !== "wreck-stop"),
-    ...collectKillFeedImpacts(snapshot.ramHits, "wreck", "Sinkendes Schiff", impact => impact.reason === "wreck-collision")
-  ].sort((left, right) => left.t - right.t);
+  const people = rosterPeople();
+  const candidates = (snapshot.shipLosses ?? [])
+    .filter((loss) => loss?.id && loss.weapon)
+    .map((loss) => ({
+      key: `${snapshot.instanceId ?? ""}:${snapshot.sessionId ?? ""}:${loss.id}`,
+      sourceShipId: loss.causeShipId,
+      shooterId: loss.shooterId,
+      t: Number.isFinite(loss.t) ? loss.t : 0,
+      ...lossFeedLabels(loss, people),
+      sourceTeamId: loss.causeTeamId,
+      friendlyFire: !!loss.causeTeamId && loss.causeTeamId === loss.teamId && loss.causeShipId !== loss.shipId && loss.weapon !== "wreck",
+      sourceVehicleType: loss.causeVehicleType,
+      targetTeamId: loss.teamId,
+      targetVehicleType: loss.vehicleType
+    }))
+    .sort((left, right) => left.t - right.t);
 
   const crewSuccesses = [];
   // The ship you are on now; a sunk ship's slot comes back as a bot whose kills are not yours.
@@ -6821,7 +6846,7 @@ function updateKillFeedFromSnapshot(snapshot) {
     nextKillFeedNumber += 1;
     event.highlight = true;
     killFeedEvents.unshift(event);
-    if (killNotificationsInitialized && event.sourceShipId === successShipId) crewSuccesses.push(event);
+    if (killNotificationsInitialized && (event.sourceShipId === successShipId || event.shooterId === playerId)) crewSuccesses.push(event);
   });
   killNotificationsInitialized = true;
   if (crewSuccesses.length) {
@@ -6850,104 +6875,8 @@ function showCrewKillSuccess(events) {
   killSuccessTimer = setTimeout(() => { toast.hidden = true; }, 6000);
 }
 
-function rememberKillFeedShipLabels(ships) {
-  if (!Array.isArray(ships)) return;
-  ships.forEach((ship) => {
-    if (!ship?.id) return;
-    const cached = killFeedShipLabels.get(ship.id);
-    const controlledByHuman = isHumanController(ship.controlledBy);
-    const label = createShipDesignation(ship);
-    const vehicleType = getShipVehicleType(ship);
-    if (cached?.wasHuman && !controlledByHuman && ship.state !== "active") {
-      return;
-    }
-    if (
-      controlledByHuman ||
-      !cached ||
-      cached.label !== label ||
-      cached.vehicleType !== vehicleType ||
-      cached.teamId !== ship.teamId
-    ) {
-      killFeedShipLabels.set(ship.id, {
-        controlledBy: ship.controlledBy,
-        label,
-        teamId: ship.teamId,
-        vehicleType,
-        wasHuman: controlledByHuman
-      });
-    }
-  });
-  if (killFeedShipLabels.size > 120) {
-    killFeedShipLabels = new Map(Array.from(killFeedShipLabels.entries()).slice(-90));
-  }
-}
-
-function collectKillFeedImpacts(impacts, type, weaponLabel, isKill = (impact) => impact?.reason === "ship-hit" || impact?.reason === "plane-hit") {
-  if (!Array.isArray(impacts)) return [];
-  return impacts
-    .filter((impact) => impact?.id && impact?.shipId && impact?.targetShipId && isKill(impact))
-    .map((impact) => {
-      const sourceShip = serverShipsById.get(impact.shipId);
-      const targetShip = serverShipsById.get(impact.targetShipId);
-      const source = getKillFeedShipInfo(impact.shipId, sourceShip, impact.teamId);
-      const target = getKillFeedShipInfo(impact.targetShipId, targetShip);
-      return {
-        key: `${type}:${impact.id}:${impact.targetShipId}:${impact.t}`,
-        sourceShipId: impact.shipId,
-        t: Number.isFinite(impact.t) ? impact.t : 0,
-        weaponLabel: typeof weaponLabel === "function" ? weaponLabel(impact) : weaponLabel,
-        sourceLabel: source.label,
-        sourceTeamId: source.teamId,
-        friendlyFire: !!source.teamId && source.teamId === target.teamId,
-        sourceVehicleType: source.vehicleType,
-        targetLabel: target.label,
-        targetTeamId: target.teamId,
-        targetVehicleType: target.vehicleType
-      };
-    });
-}
-
 function isCannonServerProjectile(id) {
   return typeof id === "string" && id.startsWith("cannon-");
-}
-
-function getKillFeedShipLabel(shipId, ship = null, teamId = null) {
-  return getKillFeedShipInfo(shipId, ship, teamId).label;
-}
-
-function getKillFeedShipInfo(shipId, ship = null, teamId = null) {
-  const target = ship ?? serverShipsById.get(shipId) ?? enemyMotions.find((motion) => motion.id === shipId);
-  const cachedLabel = killFeedShipLabels.get(shipId);
-  if (target && (isHumanController(target.controlledBy) || target.state === "active")) {
-    return {
-      label: createShipDesignation(target),
-      teamId: target.teamId,
-      vehicleType: getShipVehicleType(target)
-    };
-  }
-  if (cachedLabel?.label) {
-    return {
-      label: cachedLabel.label,
-      teamId: cachedLabel.teamId ?? target?.teamId ?? teamId,
-      vehicleType: cachedLabel.vehicleType ?? getShipVehicleType(target)
-    };
-  }
-  if (target) {
-    return {
-      label: createShipDesignation(target),
-      teamId: target.teamId,
-      vehicleType: getShipVehicleType(target)
-    };
-  }
-  if (shipId) {
-    const fallback = { id: shipId, teamId, controlledBy: "bot" };
-    return {
-      label: createShipDesignation(fallback),
-      teamId,
-      vehicleType: getShipVehicleType(fallback)
-    };
-  }
-  return { label: "unbekannt", teamId, vehicleType: "torpedo-boat" };
 }
 
 function renderKillFeed() {
@@ -7058,27 +6987,6 @@ function getPlayerInitialsFromId(controller) {
   return (match?.[1] ?? controller.slice(0, maxPlayerInitialsLength)).toUpperCase();
 }
 
-function getWeaponSourceLabel(shipId, sourceVehicleType = null, teamId = null) {
-  const ship = serverShipsById.get(shipId) ?? enemyMotions.find((motion) => motion.id === shipId);
-  if (isHumanController(ship?.controlledBy)) {
-    return getPlayerInitialsFromId(ship.controlledBy);
-  }
-  if (shipId) {
-    return createShipDesignation({
-      id: shipId,
-      teamId: ship?.teamId ?? teamId,
-      controlledBy: ship?.controlledBy,
-      vehicleType: sourceVehicleType ?? ship?.vehicleType
-    });
-  }
-  if (ship?.label) return ship.label;
-  return "unbekannt";
-}
-
-function createDestroyedByText(weaponLabel, shipId, sourceVehicleType = null, teamId = null) {
-  return `Abgeschossen durch ${weaponLabel} von ${getWeaponSourceLabel(shipId, sourceVehicleType, teamId)}`;
-}
-
 function showDamageMessage(text, now = time, duration = 2.2) {
   flakHitAlertUntil = now + duration;
   if (flakHitAlert) {
@@ -7086,16 +6994,26 @@ function showDamageMessage(text, now = time, duration = 2.2) {
   }
 }
 
-function notifyOwnWeaponImpact(impact, weaponLabel, notificationPrefix, sourceVehicleType = null) {
-  const ownShipId = playerServerShipId ?? pendingPlayerServerShip?.id;
-  if (!impact?.id || !ownShipId || impact.targetShipId !== ownShipId) return;
-  const key = `${notificationPrefix}:${impact.id}:${impact.t}`;
-  if (damageNotificationIds.has(key)) return;
-  damageNotificationIds.add(key);
-  if (damageNotificationIds.size > 80) {
-    damageNotificationIds = new Set(Array.from(damageNotificationIds).slice(-48));
+// The message aboard a lost ship, captain or crew, at the moment it goes down: by what and by whom,
+// from the server's ship-loss report. Reports stay in the snapshot for a few seconds; a page opened
+// later must not announce an old loss.
+function notifyOwnShipLosses(snapshot) {
+  let people = null;
+  for (const loss of snapshot.shipLosses ?? []) {
+    if (!loss?.id || !(isOwnShipId(loss.shipId) || loss.crew?.includes(playerId))) continue;
+    if (Number.isFinite(loss.t) && Number.isFinite(snapshot.t) && snapshot.t - loss.t > 3) continue;
+    const key = `${snapshot.instanceId ?? ""}:${snapshot.sessionId ?? ""}:${loss.id}`;
+    if (damageNotificationIds.has(key)) continue;
+    damageNotificationIds.add(key);
+    if (damageNotificationIds.size > 80) damageNotificationIds = new Set(Array.from(damageNotificationIds).slice(-48));
+    people ??= rosterPeople();
+    // Long enough to read who it was while the ship goes down.
+    showDamageMessage(lossMessage(loss, people), time, 5);
   }
-  showDamageMessage(createDestroyedByText(weaponLabel, impact.shipId, sourceVehicleType, impact.teamId), time, 2.6);
+}
+
+function isOwnShipId(shipId) {
+  return !!shipId && (shipId === playerServerShipId || shipId === pendingPlayerServerShip?.id || shipId === crewState?.shipId);
 }
 
 function getRelativeBearingToShip(ship) {
@@ -7502,6 +7420,7 @@ function applyServerGameSnapshot(snapshot) {
   if (switchToAssignedVehicle(assignedVehicle)) return;
   const snapshotClientTime = getSnapshotClientTime(snapshot);
   serverShipsById = indexShipsById(snapshot.ships);
+  rememberShipDesignations((snapshot.wrecks ?? []).map((wreck) => wreck.ship));
   if (playerServerShipId && playerDamageState === "active") {
     showCrewWarnings(snapshot.periscopeWarnings?.[playerServerShipId], snapshot.aircraftWarnings?.[playerServerShipId]);
   }
@@ -7510,7 +7429,7 @@ function applyServerGameSnapshot(snapshot) {
   wreckVisuals.sync(snapshot, isOwnCrewShip);
   const snapshotHudStarted = performanceLoggingEnabled ? performance.now() : 0;
   updateFleetStatus(snapshot.ships, snapshot.destroyedShipsByTeam, snapshot.lossPointsByTeam);
-  updatePlayerList(snapshot.ships, snapshot.killsByPlayer);
+  updatePlayerList(playerRoster, snapshot.killsByPlayer);
   updateKillFeedFromSnapshot(snapshot);
   if (performanceLoggingEnabled) projectilePerformance.record("snapshotHudCpuMs", performance.now() - snapshotHudStarted);
 
@@ -7630,13 +7549,6 @@ function applyServerGameSnapshot(snapshot) {
   );
   radarTorpedoSnapshots = Array.isArray(snapshot.torpedoes) ? snapshot.torpedoes : [];
   depthChargeEvents.consume(snapshot.instanceId, snapshot.depthCharges ?? [], snapshot.t);
-  for (const charge of snapshot.depthCharges ?? []) {
-    if (!charge.exploded) continue;
-    for (const targetShipId of charge.targetShipIds ?? []) {
-      notifyOwnWeaponImpact({ ...charge, targetShipId, t: charge.explodesAt },
-        "Wasserbomben", "depth-charge", "torpedo-boat");
-    }
-  }
   const chargeControl = snapshot.depthChargeControls?.[playerServerShipId];
   depthChargeReadyAt = chargeControl ? time + chargeControl.readyAt - snapshot.t : 0;
   depthChargeSalvoActive = chargeControl?.active ?? false;
@@ -7657,6 +7569,7 @@ function applyServerGameSnapshot(snapshot) {
   }
   if (performanceLoggingEnabled) projectilePerformance.record("projectileSyncCpuMs", performance.now() - projectileSyncStarted);
   syncServerFlakImpacts(Array.isArray(snapshot.flakImpacts) ? snapshot.flakImpacts : []);
+  notifyOwnShipLosses(snapshot);
   syncServerProjectileHitEffects(Array.isArray(snapshot.flakHits) ? snapshot.flakHits : [], ownShip);
   syncServerOwnFlakHits(Array.isArray(snapshot.flakHits) ? snapshot.flakHits : [], ownShip);
   document.body.dataset.remoteShips = String(snapshot.ships.length);
@@ -7690,10 +7603,6 @@ function syncServerFlakImpacts(impacts) {
     flakSystem.impactEffectIds.add(key);
     // On the server a shell ends on everything but entering the water.
     if (impact.reason !== "water-hit") endRemoteShot(impact.id);
-    if (impact.reason === "ship-critical-hit") {
-      const cannonImpact = isCannonServerProjectile(impact.id);
-      notifyOwnWeaponImpact(impact, cannonImpact ? "Kanone" : "Flak", cannonImpact ? "cannon" : "flak");
-    }
     const position = new Vector3(
       Number.isFinite(impact.x) ? impact.x : 0,
       Number.isFinite(impact.y) ? impact.y : 0,
@@ -8036,6 +7945,7 @@ function applyGameStreamMessage(data) {
   }
 
   if (message.crew) applyCrewView(message.crew);
+  if (Array.isArray(message.players)) playerRoster = message.players;
   applyServerGameSnapshot(message.state);
   document.body.dataset.gameEventSource = gameEventSourceReady ? "open" : "message";
   document.body.dataset.gameEventTime = String(message.state?.t ?? "");
@@ -9972,14 +9882,20 @@ function createShipDesignation(ship) {
   if (isHumanController(controlledBy)) {
     return getPlayerInitials(controlledBy);
   }
-  const match = String(ship.id ?? "").match(/(\d+)$/);
-  const number = match ? Number.parseInt(match[1], 10) : 0;
-  const base = getTeamDefinition(ship.teamId)?.shipBase ?? 50;
-  const vehicleType = getShipHullType(ship);
-  // Z for Zerstörer, H for the freighter (Handelsschiff), S for the torpedo boat (Schnellboot).
-  const prefix = vehicleType === "scout-plane" ? "F" : vehicleType === "submarine" ? "U" : vehicleType === "destroyer" ? "Z"
-    : vehicleType === "freighter" ? "H" : "S";
-  return `${prefix} ${base + number}`;
+  return getShipDesignation(ship);
+}
+
+function rememberShipDesignations(ships) {
+  for (const ship of ships ?? []) {
+    if (ship?.id && ship.designation) shipDesignationsById.set(ship.id, ship.designation);
+  }
+  if (shipDesignationsById.size > 400) {
+    for (const id of Array.from(shipDesignationsById.keys()).slice(0, 100)) shipDesignationsById.delete(id);
+  }
+}
+
+function getShipDesignation(ship) {
+  return ship?.designation ?? shipDesignationsById.get(ship?.id) ?? "?";
 }
 
 function createRadarContactLabel(ship) {
@@ -9999,6 +9915,7 @@ function getPlayerInitials(playerIdentifier) {
 }
 
 function indexShipsById(ships) {
+  rememberShipDesignations(ships);
   return new Map((ships ?? []).map((ship) => [ship.id, ship]));
 }
 
@@ -11058,7 +10975,7 @@ function beginScoutPlaneFlakHit(hit, now) {
   planeHitFlashUntil = now + 0.82;
   document.body.dataset.playerDamageState = "air-hit";
   document.body.dataset.scoutPlaneFlakHit = hit?.id ?? "";
-  showDamageMessage(createDestroyedByText("Flak", hit?.shipId), now, scoutPlaneFlakRespawnSeconds);
+  // Who shot the plane down comes with the server's loss report (notifyOwnShipLosses).
 }
 
 function updateScoutPlaneFlakHitSequence(playerPlane, now, dt) {
@@ -12102,13 +12019,6 @@ function installScenarioTestHooks() {
     },
     weaponViewAlignment(weapon) {
       return weaponViewAlignmentSnapshot(weapon);
-    },
-    killFeedInfoFor(shipId, ship = null, teamId = null) {
-      return getKillFeedShipInfo(shipId, ship, teamId);
-    },
-    rememberKillFeedShips(ships) {
-      rememberKillFeedShipLabels(ships);
-      return ships.map((ship) => getKillFeedShipInfo(ship.id, null, ship.teamId));
     },
     setEnemyWakeState(shipId, state) {
       const motion = enemyMotions.find((candidate) => candidate.id === shipId);
@@ -14992,8 +14902,6 @@ function renderServerTorpedoImpacts(impacts) {
     const key = `${impact.id}:${impact.reason}:${impact.t}`;
     if (torpedoSystem.serverImpactIds.has(key)) return;
     torpedoSystem.serverImpactIds.add(key);
-    const sourceVehicleType = torpedoSystem.serverSourceVehicleTypes.get(impact.id);
-    notifyOwnWeaponImpact(impact, "Torpedo", "torpedo", sourceVehicleType === "scout-plane" ? sourceVehicleType : null);
 
     const position = new Vector3(
       Number.isFinite(impact.x) ? impact.x : 0,
@@ -15788,7 +15696,6 @@ function renderServerBombImpacts(impacts) {
     const key = `${impact.id}:${impact.reason}:${impact.t}`;
     if (bombSystem.serverImpactIds.has(key)) return;
     bombSystem.serverImpactIds.add(key);
-    notifyOwnWeaponImpact(impact, "Bomben", "bomb", "scout-plane");
 
     const position = new Vector3(
       Number.isFinite(impact.x) ? impact.x : 0,
