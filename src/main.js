@@ -8566,10 +8566,23 @@ function drawDebugNavigationPlan(ctx, ship, point, bounds, width, height, scale)
   const plan = debugNavigationPlans.get(ship.id);
   const labels = { PATROL: "Kartenmitte", ENEMY: "Gegner", SEARCH: "U-Boot-Suche",
     LAST_KNOWN_COURSE: "Letzte Sichtung", RETAINED_COURSE: "Letzter Kurs", NONE: "Kein Ziel" };
-  let label = `${ship.id} · ${labels[plan?.kind] ?? "Kein Bot-Plan"}`;
+  const modes = { escort: "Geleit", "escort-fire": "Geleit, feuert", join: "Anfahrt zum Frachter", fight: "Kampf: fährt heran", evade: "Torpedo ausweichen",
+    hunt: "U-Boot-Jagd", patrol: "Streife" };
+  let label = `${ship.id} · ${modes[plan?.mode] ?? labels[plan?.kind] ?? "Kein Bot-Plan"}`;
   if (plan?.targetId) label += ` → ${plan.targetId}`;
+  if (plan?.escortFreighterId) label += ` · schützt ${plan.escortFreighterId}`;
+  if (plan?.detourWaypoint) label += " · Umweg";
   ctx.save();
-  for (const [destination, color] of [[plan?.destination, "#ffffff"], [plan?.largeWaypoint, "#46e8ed"], [plan?.routeWaypoint, "#ffbf44"]]) {
+  const escorted = plan?.escortFreighterId ? serverShipsById.get(plan.escortFreighterId) : null;
+  if (escorted && Number.isFinite(escorted.x) && Number.isFinite(escorted.z)) {
+    const end = worldToMapPoint({ x: escorted.x, z: escorted.z }, bounds, width, height, scale);
+    ctx.strokeStyle = "#7dff8a";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 4]);
+    ctx.beginPath();ctx.moveTo(point.x, point.y);ctx.lineTo(end.x, end.y);ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  for (const [destination, color] of [[plan?.destination, "#ffffff"], [plan?.largeWaypoint, "#46e8ed"], [plan?.routeWaypoint, "#ffbf44"], [plan?.detourWaypoint, "#ff5cf0"]]) {
     if (!destination || !Number.isFinite(destination.x) || !Number.isFinite(destination.z)) continue;
     const end = worldToMapPoint(destination, bounds, width, height, scale);
     ctx.strokeStyle = color;
@@ -8601,6 +8614,14 @@ function drawDebugMapShips(ctx, bounds, width, height, scale) {
       if (distance < nearest) { nearest = distance; hovered = { ship, point }; }
     }
     visibleShips += 1;
+  }
+  // Bot destroyers always show where they are going; any other ship when the pointer is over it.
+  for (const ship of serverShipsById.values()) {
+    if (!ship || ship.state !== "active" || ship === hovered?.ship || getShipHullType(ship) !== "destroyer") continue;
+    const plan = debugNavigationPlans.get(ship.id);
+    if (!plan?.mode || !Number.isFinite(ship.x) || !Number.isFinite(ship.z)) continue;
+    if (ship.x < bounds.minX || ship.x > bounds.maxX || ship.z < bounds.minZ || ship.z > bounds.maxZ) continue;
+    drawDebugNavigationPlan(ctx, ship, worldToMapPoint({ x: ship.x, z: ship.z }, bounds, width, height, scale), bounds, width, height, scale);
   }
   if (hovered) drawDebugNavigationPlan(ctx, hovered.ship, hovered.point, bounds, width, height, scale);
   document.body.dataset.debugMapShips = String(visibleShips);
@@ -9304,7 +9325,7 @@ function drawMapUnitMarker(ctx, x, y, ship, markerHeading) {
     drawRadarPlaneMarker(ctx, x, y, color, markerHeading);
   } else if (vehicleType === "submarine") {
     drawRadarSubmarineMarker(ctx, x, y, color, markerHeading);
-  } else if (debugMapEnabled && vehicleType === "destroyer") {
+  } else if (debugMapEnabled && getShipHullType(ship) === "destroyer") {
     // Only the hidden debug map tells destroyers and freighters apart; the players' map stays as it was.
     drawRadarDestroyerMarker(ctx, x, y, color, markerHeading);
   } else if (vehicleType === "freighter") {
