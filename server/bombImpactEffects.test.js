@@ -11,16 +11,18 @@ function fixture() {
   const effects = [];
   const bombs = { hits: 0, serverImpactIds: new Set() };
   const torpedoes = { hits: 0 };
+  const explosions = [];
   const render = new Function('bombSystem', 'torpedoSystem', 'Vector3',
-    'notifyOwnWeaponImpact', 'createHitChurn', 'createBombWaterSplash', `${fn}; return renderServerBombImpacts;`)(
+    'notifyOwnWeaponImpact', 'createHitChurn', 'createBombWaterSplash', 'createBombShipExplosion', `${fn}; return renderServerBombImpacts;`)(
     bombs, torpedoes, Vector3, () => {},
     (_, position, heading, scale) => effects.push({ position, heading, scale }),
-    (_, position, heading) => effects.push({ position, heading, splash: true }));
-  return { render, effects, bombs };
+    (_, position, heading) => effects.push({ position, heading, splash: true }),
+    (impact, position) => explosions.push({ id: impact.id, position }));
+  return { render, effects, bombs, explosions };
 }
 
 test('only the hitting bomb in a salvo gets the stronger explosion', () => {
-  const { render, effects } = fixture();
+  const { render, effects, explosions } = fixture();
   render([
     { id: 'miss-1', reason: 'sea-hit', x: 1, z: 2, t: 1 },
     { id: 'hit', reason: 'ship-hit', targetShipId: 'boat', x: 3, z: 4, t: 1 },
@@ -28,6 +30,7 @@ test('only the hitting bomb in a salvo gets the stronger explosion', () => {
   ]);
   assert.deepEqual(effects.map(effect => effect.scale ?? 'splash'), ['splash', 1.8, 'splash']);
   assert.deepEqual(effects[1].position, new Vector3(3, .05, 4));
+  assert.deepEqual(explosions.map(explosion => explosion.id), ['hit'], 'Only the hit bursts on the ship');
 });
 
 for (const targetShipId of ['submarine', 'torpedo-boat']) {
