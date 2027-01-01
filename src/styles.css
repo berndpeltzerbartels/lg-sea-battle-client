@@ -3508,6 +3508,10 @@ body[data-player-vehicle="submarine"][data-torpedo-view="active"] .reset-game-bu
   transform-origin: 50% 72%;
 }
 
+.player-list-row-away {
+  opacity: .6;
+}
+
 .player-list-bearing.is-unknown {
   opacity: 0.28;
 }
