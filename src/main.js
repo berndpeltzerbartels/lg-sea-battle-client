@@ -462,9 +462,9 @@ const scoutPlaneHitMargin = 1.1;
 const bombGravity = 14.0;
 const bombDropForwardOffset = 0.6;
 const bombDropVerticalOffset = 0.65;
-const bombsPerDrop = 12;
-const bombReleaseIntervalSeconds = 0.12;
-const bombPatternLateralSpacing = 0.18;
+const bombsPerDrop = 4;
+const bombReleaseIntervalSeconds = 0.5;
+const bombPatternLateralSpacing = 0;
 const bombPatternHeadingJitter = 0.008;
 const bombPatternSpeedJitter = 1.1;
 const bombSightArmLength = 4.2;
@@ -4220,7 +4220,8 @@ function updateWeaponAlignment(dt) {
     flakPitch = moveValueToward(flakPitch, weaponAlignTarget.flakPitch, weaponAlignPitchSpeed * dt);
   }
   if (!crewState || crewState.station === "cannon") {
-    cannonYaw = moveValueToward(cannonYaw, weaponAlignTarget.cannonYaw, weaponAlignYawSpeed * dt);
+    // The shorter way round, as with the flak: an aft gun aligning astern must not swing over the bow.
+    cannonYaw = moveAngleToward(cannonYaw, weaponAlignTarget.cannonYaw, weaponAlignYawSpeed * dt);
     cannonPitch = moveValueToward(cannonPitch, weaponAlignTarget.cannonPitch, weaponAlignPitchSpeed * dt);
   }
   if (
@@ -4228,7 +4229,7 @@ function updateWeaponAlignment(dt) {
       || Math.abs(shortestAngleDelta(flakYaw, weaponAlignTarget.flakYaw)) < 0.002
       && Math.abs(flakPitch - weaponAlignTarget.flakPitch) < 0.002)
     && (crewState && crewState.station !== "cannon"
-      || Math.abs(cannonYaw - weaponAlignTarget.cannonYaw) < 0.002
+      || Math.abs(shortestAngleDelta(cannonYaw, weaponAlignTarget.cannonYaw)) < 0.002
       && Math.abs(cannonPitch - weaponAlignTarget.cannonPitch) < 0.002)
   ) {
     weaponAlignTarget = null;
@@ -15762,6 +15763,26 @@ function updateBombSightPattern(marker, preview) {
   });
 }
 
+/** A bomb on a ship bursts on deck: fire and smoke on the hull, like a cannon hit, not only spray. */
+function createBombShipExplosion(impact, position) {
+  const motion = impact.targetShipId
+    ? wreckVisuals.target(impact) ?? enemyMotions.find((candidate) => candidate.id === impact.targetShipId)
+    : null;
+  const options = { scale: 1.4, lightRange: 180, intensity: 11, lifetime: 1, sparkDiameter: 2.9, fireCount: 12, smokeCount: 12 };
+  if (motion && !isScoutPlaneMotion(motion)) {
+    const anchor = createShipDamageAnchor(flakSystem, motion, new Vector3(position.x, motion.root.position.y + 1.2, position.z), 7.5, {
+      visibleShipEvent: true,
+      minLocalY: 1.18
+    });
+    createShipSuperstructureExplosion(flakSystem, Vector3.Zero(), anchor, options);
+    createShipSuperstructureFire(flakSystem, Vector3.Zero(), 6, 1.32, anchor);
+    createShipSuperstructureSmoke(flakSystem, Vector3.Zero(), 6, 1.22, anchor);
+  } else {
+    // The own ship, or a ship not shown: the burst at the point of impact.
+    createShipSuperstructureExplosion(flakSystem, position.add(new Vector3(0, 1.2, 0)), null, options);
+  }
+}
+
 function renderServerBombImpacts(impacts) {
   impacts.forEach((impact) => {
     const key = `${impact.id}:${impact.reason}:${impact.t}`;
@@ -15783,6 +15804,7 @@ function renderServerBombImpacts(impacts) {
     // A predicted water entry must never suppress a confirmed ship hit.
     if (impact.reason === "ship-hit") {
       createHitChurn(torpedoSystem, position, heading, 1.8);
+      createBombShipExplosion(impact, position);
     } else if (!hadWaterSplash) {
       createBombWaterSplash(torpedoSystem, position, heading);
     }
