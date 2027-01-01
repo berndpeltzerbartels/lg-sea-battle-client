@@ -99,6 +99,7 @@ import "@babylonjs/core/Shaders/postprocess.vertex";
 import "@babylonjs/core/Materials/Textures/dynamicTexture";
 import "./styles.css";
 import { createSubmarineModel } from "./submarineModel.js";
+import { createHarbourPrototype, harbourFrame } from "./harbourPrototype.js";
 import { createDepthChargeRacks, depthChargeLanes, depthChargeExitHalfWidth } from "./depthChargeRacks.js";
 import { createDepthChargeAnimator } from "./depthChargeAnimation.js";
 import { createDepthChargeEvents } from "./depthChargeEvents.js";
@@ -832,6 +833,13 @@ if (renderQuality.visualEffects !== "low") {
   navigationLights.push(...createNavigationLights(worldLandmasses, scene, materials, world, renderQuality.visualEffects));
 }
 
+// A prototype must never stop the game from starting.
+let harbourPrototype = null;
+try {
+  harbourPrototype = createHarbourPrototypeFromParams(worldLandmasses, scene, materials, world);
+} catch (error) {
+  console.error("Harbour prototype failed", error);
+}
 traceStartup("player model creating");
 const boat = scoutPlaneMode
   ? createScoutPlane(scene, materials, "player_scout_plane", playerTeamId, true)
@@ -10006,6 +10014,75 @@ function updateScoutPlaneFlakDemo(motions, now) {
   createFlakMuzzleFlash(flakSystem, shot.position, shot.direction, false);
   document.body.dataset.flakDemoFire = "ok";
   document.body.dataset.flakDemoBoats = String(flakMotions.length);
+}
+
+// Optical harbour prototype on a coastline: no rules yet. harbour=0 hides it; harbourLand and
+// harbourAngle (degrees, in the coastline's own angle) move it, harbourTeam picks the ships' paint.
+function createHarbourPrototypeFromParams(landmasses, scene, materials, parent) {
+  if (urlParams.get("harbour") === "0") return null;
+  const landName = urlParams.get("harbourLand") || "copper_sound";
+  const land = landmasses.find((candidate) => candidate.name === landName && candidate.kind === "coastline");
+  if (!land) return null;
+  const requestedAngle = Number(urlParams.get("harbourAngle"));
+  const angle = (Number.isFinite(requestedAngle) && urlParams.has("harbourAngle") ? requestedAngle : 207) * Math.PI / 180;
+  const frame = harbourFrame(land, angle, getCoastRadiusFactor);
+  const teamId = sanitizeTeamId(urlParams.get("harbourTeam")) || "light";
+  const teamMaterials = getShipTeamMaterials(materials, teamId);
+  const scale = torpedoBoatVisualScale;
+  const freighter = (name) => createFreighterModel(scene, {
+    name, teamMaterials, windowMaterial: getBridgeWindowMaterial(materials, teamMaterials), scale
+  });
+  const destroyer = (name) => createArmedDestroyer(scene, materials, name, teamMaterials, false);
+  const torpedoBoat = (name) => createEnemyTorpedoBoat(scene, materials, name, teamId);
+  return createHarbourPrototype(scene, parent, frame, {
+    name: `harbour_${landName}`,
+    terrainHeightAt: (x, z) => getLandSurfaceHeightAt(land, x, z),
+    terrainMaterial: materials.terrain,
+    ships: [
+      // Along the quay, bow east; at the piers, bows toward the entrance.
+      { create: freighter, x: 42, z: 11.8, heading: Math.PI / 2, y: -FREIGHTER_WATERLINE_MODEL_Y * scale },
+      { create: destroyer, x: -9.8, z: 40, heading: 0, y: -DESTROYER_WATERLINE_MODEL_Y * scale },
+      { create: torpedoBoat, x: -35.4, z: 36, heading: 0 },
+      { create: torpedoBoat, x: -30.2, z: 36, heading: 0 }
+    ]
+  });
+}
+
+// Prototype look at the harbour: harbourView=1 puts the camera on an orbit around it. yaw and pitch in
+// degrees, dist in metres, x and z shift the aim in harbour coordinates; window.harbourView changes
+// them live.
+const harbourView = {
+  active: urlParams.get("harbourView") === "1",
+  yaw: Number(urlParams.get("harbourYaw") ?? 200),
+  pitch: Number(urlParams.get("harbourPitch") ?? 22),
+  dist: Number(urlParams.get("harbourDist") ?? 230),
+  x: Number(urlParams.get("harbourX") ?? 0),
+  z: Number(urlParams.get("harbourZ") ?? 50),
+  y: 4
+};
+window.harbourView = harbourView;
+// Set just before drawing: the frame update tilts the camera with the sea after it is aimed.
+scene.onBeforeRenderObservable.add(() => applyHarbourViewCamera());
+
+function applyHarbourViewCamera() {
+  if (!harbourView.active || !harbourPrototype) return;
+  const target = harbourPrototype.root.getAbsolutePosition().clone();
+  const heading = harbourPrototype.root.rotation.y;
+  target.x += harbourView.x * Math.cos(heading) + harbourView.z * Math.sin(heading);
+  target.z += -harbourView.x * Math.sin(heading) + harbourView.z * Math.cos(heading);
+  target.y = harbourView.y;
+  const yaw = heading + harbourView.yaw * Math.PI / 180;
+  const pitch = harbourView.pitch * Math.PI / 180;
+  const position = target.add(new Vector3(
+    Math.sin(yaw) * Math.cos(pitch) * harbourView.dist,
+    Math.sin(pitch) * harbourView.dist,
+    Math.cos(yaw) * Math.cos(pitch) * harbourView.dist));
+  camera.fov = 0.78;
+  camera.minZ = 0.5;
+  camera.position.copyFrom(position);
+  camera.setTarget(target);
+  harbourView.state = { camera: position.asArray().map(Math.round), target: target.asArray().map(Math.round),
+    boat: boat.root.position.asArray().map(Math.round), world: world.position.asArray().map(Math.round) };
 }
 
 // Static freighter beside the sandbox torpedo boat, for judging size and paint.
