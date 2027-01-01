@@ -44,15 +44,24 @@ export function harbourFrame(land, angle, coastRadius) {
   return { x: shore.x, z: shore.z, heading: Math.atan2(nx, nz) };
 }
 
+// Part of each colour is shadow fill, the rest sun-lit diffuse, so lit tops do not bleach.
+const HARBOUR_SHADOW_FILL = 0.30;
+const HARBOUR_SUN_SHARE = 0.78;
+
 function material(scene, name, r, g, b, options = {}) {
   const m = new StandardMaterial(`harbour_${name}`, scene);
-  m.diffuseColor = new Color3(r, g, b);
+  const sunShare = options.emissive ? 1 : HARBOUR_SUN_SHARE;
+  m.diffuseColor = new Color3(r * sunShare, g * sunShare, b * sunShare);
   m.specularColor = new Color3(0.05, 0.05, 0.05);
   // Hand-built prisms are closed but not consistently wound; both sides keep them solid.
   m.backFaceCulling = false;
   if (options.emissive) {
     m.emissiveColor = new Color3(...options.emissive);
     m.disableLighting = true;
+  } else {
+    // Sky and water light concrete in shadow; the game's ambient is too weak for that,
+    // so faces turned from the sun would read as black blocks from a ship.
+    m.emissiveColor = new Color3(r * HARBOUR_SHADOW_FILL, g * HARBOUR_SHADOW_FILL, b * HARBOUR_SHADOW_FILL);
   }
   return m;
 }
@@ -215,25 +224,26 @@ export function createHarbourPrototype(scene, parent, frame, { name = "harbour",
   const toWorld = (x, z) => ({ x: frame.x + x * cos + z * sin, z: frame.z - x * sin + z * cos });
   const ground = (x, z) => Math.max(HARBOUR_QUAY_TOP, terrainHeightAt(toWorld(x, z).x, toWorld(x, z).z));
 
-  // One muted family of greys, a touch warm: the harbour belongs to the coast, it does not shout.
+  // Distinctly blue-grey: the yellowish sun and the blue sky and teal water around
+  // turn anything close to neutral grey brown.
   const materials = {
-    concrete: material(scene, "concrete", 0.50, 0.50, 0.48),
-    quayWall: material(scene, "quay_wall", 0.36, 0.36, 0.35),
-    mole: material(scene, "mole", 0.45, 0.45, 0.43),
-    pier: material(scene, "pier", 0.42, 0.42, 0.40),
-    dark: material(scene, "dark", 0.17, 0.17, 0.17),
-    tank: material(scene, "tank", 0.60, 0.61, 0.59),
-    tankRoof: material(scene, "tank_roof", 0.48, 0.49, 0.48),
-    tankBand: material(scene, "tank_band", 0.53, 0.54, 0.52),
-    shed: material(scene, "shed", 0.50, 0.49, 0.46),
-    roof: material(scene, "roof", 0.30, 0.31, 0.31),
-    crane: material(scene, "crane", 0.44, 0.43, 0.38),
+    concrete: material(scene, "concrete", 0.53, 0.61, 0.73),
+    quayWall: material(scene, "quay_wall", 0.39, 0.45, 0.55),
+    mole: material(scene, "mole", 0.49, 0.57, 0.69),
+    pier: material(scene, "pier", 0.46, 0.53, 0.65),
+    dark: material(scene, "dark", 0.18, 0.21, 0.26),
+    tank: material(scene, "tank", 0.61, 0.69, 0.80),
+    tankRoof: material(scene, "tank_roof", 0.50, 0.57, 0.68),
+    tankBand: material(scene, "tank_band", 0.55, 0.63, 0.74),
+    shed: material(scene, "shed", 0.51, 0.59, 0.70),
+    roof: material(scene, "roof", 0.32, 0.37, 0.46),
+    crane: material(scene, "crane", 0.44, 0.51, 0.61),
     red: material(scene, "red", 0.50, 0.21, 0.18),
     green: material(scene, "green", 0.22, 0.38, 0.27),
     redLamp: material(scene, "red_lamp", 1, 0.2, 0.15, { emissive: [1, 0.2, 0.15] }),
     greenLamp: material(scene, "green_lamp", 0.2, 1, 0.35, { emissive: [0.2, 1, 0.35] }),
     buoyRed: material(scene, "buoy_red", 0.52, 0.22, 0.19),
-    buoyWhite: material(scene, "buoy_white", 0.64, 0.64, 0.62),
+    buoyWhite: material(scene, "buoy_white", 0.66, 0.74, 0.84),
     net: material(scene, "net", 0.1, 0.1, 0.1),
     bank: terrainMaterial ?? material(scene, "bank", 0.34, 0.42, 0.30)
   };
