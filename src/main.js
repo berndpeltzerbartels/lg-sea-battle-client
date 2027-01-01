@@ -802,6 +802,16 @@ if (sideViewSandboxMode) {
   ambient.diffuse = new Color3(0.52, 0.56, 0.58);
   ambient.groundColor = new Color3(0.04, 0.045, 0.05);
 }
+// Trial: ?light=soft keeps the sun direction and the fog but lets the hazy sky and the water
+// lift faces turned from the sun, so shadow sides read mid-grey instead of black.
+const softLightTrial = urlParams.get("light") === "soft" && !sideViewSandboxMode;
+if (softLightTrial) {
+  sun.intensity = 0.86;
+  sun.diffuse = new Color3(0.88, 0.89, 0.9);
+  ambient.intensity = 0.78;
+  ambient.diffuse = new Color3(0.6, 0.66, 0.72);
+  ambient.groundColor = new Color3(0.32, 0.36, 0.39);
+}
 
 const worldLimit = 5000;
 const oceanBaseSize = 2300;
