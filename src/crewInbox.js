@@ -1,4 +1,4 @@
-// XIS owns the notification and its SSE updates; the game only positions the frame.
+// MEAK owns the notification and its SSE updates; the game only positions the frame.
 export function mountCrewInbox(url) {
   const frame = document.createElement("iframe");
   frame.title = "Besatzungsanfragen";

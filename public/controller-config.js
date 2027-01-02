@@ -101,5 +101,5 @@ function mount(root) {
 }
 function mountVisible() { const root = document.getElementById('controller-setup'); if (root && root.querySelectorAll('[data-controller-action]').length === CONTROLLER_ACTIONS.length) mount(root); }
 mountVisible();
-// XIS may insert this page and its frontlets without a full document reload.
+// MEAK may insert this page and its frontlets without a full document reload.
 new MutationObserver(mountVisible).observe(document.documentElement, { childList: true, subtree: true });

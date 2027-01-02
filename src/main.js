@@ -107,6 +107,7 @@ import { createDepthChargeFoam } from "./depthChargeFoam.js";
 import { createZoomIdleTimer, submarineEchoStrength } from "./instrumentHelpers.js";
 import { submarineSeaMotionFactor } from "./submarineSeaMotion.js";
 import { roleHotkeys, gamepadHotkeys } from "./roleHotkeys.js";
+import { openRadarWindow } from "./radarWindow.js";
 
 const traceStartup = (step, detail) => window.__seaBattleTrace?.(step, detail);
 traceStartup("main module entered");
@@ -262,6 +263,9 @@ const undoDebugMapMarkerButton = document.getElementById("undoDebugMapMarkerButt
 const clearDebugMapMarkersButton = document.getElementById("clearDebugMapMarkersButton");
 const radarCanvas = document.getElementById("radarCanvas");
 const radarStatus = document.getElementById("radarStatus");
+const radarWindowButton = document.getElementById("radarWindowButton");
+const radarWindowBlocked = document.getElementById("radarWindowBlocked");
+let radarWindow = null;
 const radarRangeButton = document.getElementById("radarRangeButton");
 const targetRadarButton = document.getElementById("targetRadarButton");
 const flakViewButton = document.getElementById("flakViewButton");
@@ -1587,6 +1591,44 @@ if (!singleRadarMode) {
   setupTargetRadarControl(targetRadarButton);
 }
 setupBridgeViewControl(bridgeViewButton);
+radarWindowButton?.addEventListener("click", () => {
+  if (radarWindow?.isOpen()) closeRadarWindow();
+  else openRadarInOwnWindow();
+  focusGameCanvas();
+});
+
+function openRadarInOwnWindow() {
+  const opened = openRadarWindow({ onClosed: closeRadarWindow, onLateBlock: showRadarWindowBlocked });
+  if (opened.blocked) {
+    showRadarWindowBlocked();
+    return;
+  }
+  radarWindow = opened;
+  if (radarWindowBlocked) radarWindowBlocked.hidden = true;
+  updateRadarWindowState();
+}
+
+function closeRadarWindow() {
+  const closing = radarWindow;
+  radarWindow = null;
+  closing?.close();
+  updateRadarWindowState();
+}
+
+function showRadarWindowBlocked() {
+  closeRadarWindow();
+  if (radarWindowBlocked) radarWindowBlocked.hidden = false;
+}
+
+// While the radar is in its own window the column gives its space to the map and the stations.
+function updateRadarWindowState() {
+  const open = Boolean(radarWindow);
+  document.body.dataset.radarWindow = open ? "open" : "closed";
+  if (!radarWindowButton) return;
+  radarWindowButton.textContent = open ? "Zurückholen" : "Fenster";
+  radarWindowButton.title = open ? "Radar zurück in die Spalte holen" : "Radar in eigenem Fenster öffnen, z. B. für einen zweiten Monitor";
+  radarWindowButton.setAttribute("aria-label", radarWindowButton.title);
+}
 lookoutViewButton?.addEventListener("click", () => { setBattleStation("lookout"); focusGameCanvas(); });
 document.getElementById("lookoutZoomButton")?.addEventListener("click", () => { toggleLookoutBinoculars(); focusGameCanvas(); });
 lookoutCannonButton?.addEventListener("click", () => { void aimFromLookout("cannon"); focusGameCanvas(); });
@@ -8309,7 +8351,9 @@ function updateNavigationInstruments(mapCanvas, radarCanvas, radarStatus, player
     ? "periscope"
     : (flakViewActive ? "flak" : (cannonViewActive ? "cannon" : (torpedoScopeActive || bridgeWeaponsVisible ? "torpedo" : "hidden")));
   document.body.dataset.radarTargetLineMode = radarTargetLineMode;
-  drawRadarInstrument(radarCanvas, radarStatus, playerPosition, radarContacts, landZones, radarHeading, radarRange, {
+  const radarInWindow = radarWindow?.isOpen() ? radarWindow : null;
+  if (radarWindow && !radarInWindow) closeRadarWindow();
+  drawRadarInstrument(radarInWindow?.canvas ?? radarCanvas, radarInWindow?.status ?? radarStatus, playerPosition, radarContacts, landZones, radarHeading, radarRange, {
     flakLookHeading: options.flakLookHeading,
     lookoutHeading: lookoutViewActive ? heading + lookoutYaw : null,
     periscopeLookHeading: observationPeriscopeActive ? normalizeAngle(heading + observationPeriscopeYaw) : null,
@@ -8758,7 +8802,8 @@ function drawRadarInstrument(canvas, statusElement, playerPosition, radarContact
 }
 
 function prepareInstrumentCanvas(canvas) {
-  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  // The radar may sit in its own window on another monitor with another pixel density.
+  const ratio = Math.min((canvas.ownerDocument?.defaultView ?? window).devicePixelRatio || 1, 2);
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (width < 1 || height < 1) return null;

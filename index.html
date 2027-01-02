@@ -504,8 +504,10 @@
       </div>
       <div class="nav-instrument nav-instrument-radar" aria-hidden="true">
         <div class="nav-title-row">
-          <div class="nav-title">Gefechtsradar</div>
+          <div class="nav-title">Gefechtsradar <span class="radar-window-note">· im eigenen Fenster</span></div>
+          <button id="radarWindowButton" class="instrument-button radar-window-button" type="button" title="Radar in eigenem Fenster öffnen, z. B. für einen zweiten Monitor" aria-label="Radar in eigenem Fenster öffnen">Fenster</button>
         </div>
+        <p id="radarWindowBlocked" class="radar-window-blocked" role="alert" hidden>Pop-up blockiert. Bitte für diese Seite Pop-ups im Browser erlauben und noch einmal klicken.</p>
         <canvas id="radarCanvas" width="300" height="300"></canvas>
         <small id="radarStatus">Clear</small>
         <div id="submarineEcho" class="submarine-echo" hidden>

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 const inboxSource = readFileSync(new URL('../../src/crewInbox.js', import.meta.url), 'utf8');
 
 // Uses an isolated test server and two independent browser registrations.
-// The 3-D game is replaced so this tests the real XIS admission dialog directly.
+// The 3-D game is replaced so this tests the real MEAK admission dialog directly.
 test('captain accepts from the cannon and the applicant boards the free bridge', async ({ browser, baseURL }) => {
   const captain = await browser.newContext();
   const applicant = await browser.newContext();

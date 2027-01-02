@@ -18,7 +18,7 @@ async function setup(page) {
   });
   await page.route('http://capture.invalid/**', async route => {
     const url = new URL(route.request().url()), pathname = url.pathname;
-    if (pathname.startsWith('/xis/')) {
+    if (pathname.startsWith('/meak/')) {
       const body = route.request().postDataJSON?.() ?? {};
       const prefix = `${route.request().method()} ${pathname}${url.search}`;
       const match = records.find(([key]) => {
@@ -60,7 +60,7 @@ async function bind(page, action, kind, index, value = 1) {
   await page.waitForTimeout(120);
 }
 
-test('native XIS frontlets configure all functions, detect conflicts and persist shared bindings into the game', async ({page}, info) => {
+test('native MEAK frontlets configure all functions, detect conflicts and persist shared bindings into the game', async ({page}, info) => {
   test.setTimeout(90000);
   const errors=[];page.on('pageerror', e=>errors.push(e.message));
   const unexpected=await setup(page);

@@ -80,7 +80,7 @@ async function linkOrInstallClientDependencies() {
 async function startServer(port) {
   serverProcess = spawn(
     "./gradlew",
-    ["runSeaBattleXis", `-Pport=${port}`, "--console=plain", "--no-daemon", "-q"],
+    ["runSeaBattleMeak", `-Pport=${port}`, "--console=plain", "--no-daemon", "-q"],
     {
       cwd: path.join(tempRoot, "server"),
       env: process.env,
